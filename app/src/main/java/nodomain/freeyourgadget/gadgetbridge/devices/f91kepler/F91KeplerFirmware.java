@@ -102,6 +102,14 @@ public final class F91KeplerFirmware {
     /** UiOptions bit 5: the second date layout on the Main face (3.3.6). */
     public static final int[] MIN_DATE_LAYOUT = {3, 3, 6};
 
+    /**
+     * A phone the watch does not know yet may only pair inside the window a
+     * LIGHT press on the Bluetooth screen opens (PAIR, 2 minutes); outside it
+     * the watch answers the Pairing Request with SMP 0x05 (3.3.7, F-001).
+     * A watch with no pairing at all (first setup) still pairs without it.
+     */
+    public static final int[] MIN_PAIRING_PRESS = {3, 3, 7};
+
     private static final Pattern VERSION = Pattern.compile("^\\s*v?(\\d+)\\.(\\d+)\\.(\\d+)");
 
     /**
@@ -179,6 +187,10 @@ public final class F91KeplerFirmware {
 
     public static boolean hasDateLayout(@Nullable final String firmware) {
         return atLeast(firmware, MIN_DATE_LAYOUT);
+    }
+
+    public static boolean hasPairingPress(@Nullable final String firmware) {
+        return atLeast(firmware, MIN_PAIRING_PRESS);
     }
 
     public static boolean hasToneChoice(@Nullable final String firmware) {

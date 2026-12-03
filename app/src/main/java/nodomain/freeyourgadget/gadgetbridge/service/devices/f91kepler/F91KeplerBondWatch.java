@@ -35,6 +35,8 @@ public final class F91KeplerBondWatch {
     private boolean authFailureThisLink;
     private boolean initializedThisLink;
     private boolean offered;
+    private boolean lastLinkRefused;
+    private boolean refusedHinted;
 
     /**
      * Disconnect reasons (HCI codes, as onConnectionStateChange reports them)
@@ -107,6 +109,8 @@ public final class F91KeplerBondWatch {
         initializedThisLink = true;
         failedLinks = 0;
         offered = false;
+        lastLinkRefused = false;
+        refusedHinted = false;
     }
 
     /**
@@ -119,6 +123,9 @@ public final class F91KeplerBondWatch {
      */
     public synchronized boolean onLinkDown(final int status, final boolean bonded) {
         final boolean failed = !initializedThisLink && (authFailureThisLink || isSecurityDisconnect(status));
+        // No bond and the security step failed: the watch refused to pair
+        // (3.3.7 outside the LIGHT window); see takeRefusedPairing.
+        lastLinkRefused = !bonded && failed;
         authFailureThisLink = false;
         initializedThisLink = false;
         if (!bonded || !failed) {
@@ -133,6 +140,19 @@ public final class F91KeplerBondWatch {
             return true;
         }
         return false;
+    }
+
+    /**
+     * After {@link #onLinkDown}: true exactly once per episode when that link
+     * had no bond and failed the security step, i.e. the watch would not pair
+     * with this phone. One successful initialisation starts a new episode.
+     */
+    public synchronized boolean takeRefusedPairing() {
+        if (!lastLinkRefused || refusedHinted) {
+            return false;
+        }
+        refusedHinted = true;
+        return true;
     }
 
     synchronized int failedLinks() {

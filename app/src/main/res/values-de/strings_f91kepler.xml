@@ -212,4 +212,8 @@
     <string name="f91_clear_pairings_confirm_title">Kopplungen der Uhr löschen?</string>
     <string name="f91_clear_pairings_confirm_message">Die Uhr löscht alle Kopplungen und startet neu. Entferne sie danach in Gadgetbridge, vergiss sie in den Bluetooth-Einstellungen von Android und kopple sie neu.</string>
     <string name="f91_control_not_connected">Verbinde zuerst die Uhr.</string>
+    <string name="f91kepler_pair_press_title">Die Uhr hat die Kopplung nicht erlaubt</string>
+    <string name="f91kepler_pair_press_text">%1$s ist schon mit einem Telefon gekoppelt und koppelt ein neues nur nach einem Tastendruck. Öffne die Bluetooth-Ansicht der Uhr und drücke einmal die Taste unten links: Die Uhr zeigt 2 Minuten lang PAIR. Verbinde sie dann in Gadgetbridge erneut.</string>
+    <string name="f91kepler_pair_again_text_press">%1$s wurde zurückgesetzt oder mit einem anderen Telefon gekoppelt und kennt dieses Telefon nicht mehr. Öffne die Bluetooth-Ansicht der Uhr und drücke einmal die Taste unten links (die Uhr zeigt 2 Minuten lang PAIR), dann tippe auf „Erneut koppeln“.</string>
+    <string name="f91kepler_pair_again_toast_press">Uhr wird erneut gekoppelt. Die Uhr muss PAIR zeigen (Bluetooth-Ansicht, Taste unten links); bestätige die Kopplungsanfrage, falls Android danach fragt.</string>
 </resources>

@@ -672,7 +672,20 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 LOG.warn("F91 watch seems to have lost its keys for this phone: offering to pair again");
                 F91KeplerPairAgainReceiver.showNotification(getContext(), getDevice());
             }
+            // 3.3.7: a watch that already knows another phone pairs only after a
+            // LIGHT press on its Bluetooth screen. Only said for a watch known
+            // to have that press (this link's DIS read, else the last one).
+            if (bondWatch().takeRefusedPairing() && F91KeplerFirmware.hasPairingPress(knownFirmware())) {
+                LOG.warn("F91 watch refused to pair: showing the LIGHT press hint");
+                F91KeplerPairAgainReceiver.showPressHint(getContext(), getDevice());
+            }
         }
+    }
+
+    /** This link's firmware, else the version the watch reported last time. */
+    @Nullable
+    private String knownFirmware() {
+        return connectedFw != null ? connectedFw : getDevice().getFirmwareVersion();
     }
 
     /**
