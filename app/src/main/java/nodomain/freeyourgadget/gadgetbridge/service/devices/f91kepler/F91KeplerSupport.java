@@ -621,6 +621,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void dispose() {
+        pollHandler.removeCallbacksAndMessages(null);
         stuckHandler.removeCallbacksAndMessages(null);
         liveDisposed = true;
         liveHandler.removeCallbacksAndMessages(null);
@@ -635,7 +636,83 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         super.dispose();
     }
 
+    /**
+     * Battery, voltage and counters while connected: the watch reports its
+     * battery level only on connect and on a change, so the battery chart
+     * would stay nearly empty. Each poll stores one sample (with the voltage).
+     */
+    private final Handler pollHandler = new Handler(Looper.getMainLooper());
+    private final Runnable batteryPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (getDevice().isInitialized()) {
+                queueBatteryPoll();
+            }
+            pollHandler.postDelayed(this, F91KeplerConstants.BATTERY_POLL_MS);
+        }
+    };
+    /** Counter answers still expected from the reads on the air. */
+    private int counterReadsLeft;
+
+    private void queueBatteryPoll() {
+        final TransactionBuilder builder = createTransactionBuilder("battery and counters");
+        // Diagnostics first, so the battery event below carries this voltage.
+        builder.read(F91KeplerConstants.UUID_CHAR_DIAGNOSTICS);
+        batteryInfoProfile.requestBatteryInfo(builder);
+        addCounterReads(builder);
+        builder.queue();
+    }
+
+    private void addCounterReads(final TransactionBuilder builder) {
+        if (!F91KeplerFirmware.has31(connectedFw)) {
+            return;
+        }
+        builder.run(() -> counterReadsLeft = F91KeplerConstants.COUNTERS);
+        for (int i = 0; i < F91KeplerConstants.COUNTERS; i++) {
+            builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
+                          F91KeplerProtocol.record(F91KeplerConstants.REC_COUNTER, i, new byte[0]));
+            builder.read(F91KeplerConstants.UUID_CHAR_RECORD);
+        }
+    }
+
+    private void onCounterRead(@Nullable final byte[] value) {
+        counterReadsLeft--;
+        final int[] counter = F91KeplerProtocol.counterValue(value);
+        if (counter != null) {
+            GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                    .putInt(F91KeplerConstants.PREF_COUNTER_VALUE_PREFIX + counter[0], counter[1])
+                    .apply();
+        }
+        if (counterReadsLeft <= 0) {
+            counterReadsLeft = 0;
+            // The settings screen refreshes the counter summaries on a device update.
+            getDevice().sendDeviceUpdateIntent(getContext());
+        }
+    }
+
+    private void onDiagnosticsRead(@Nullable final byte[] value) {
+        final int mv = F91KeplerProtocol.restedMillivolts(value);
+        if (mv > 0) {
+            batteryCmd.voltage = mv / 1000f;
+        }
+    }
+
+    @Override
+    public void onReadConfiguration(final String config) {
+        if (F91KeplerConstants.READ_COUNTERS.equals(config)) {
+            if (getDevice().isInitialized()) {
+                final TransactionBuilder builder = createTransactionBuilder("read counters");
+                addCounterReads(builder);
+                builder.queue();
+            }
+            return;
+        }
+        super.onReadConfiguration(config);
+    }
+
     private void onLinkInitialized() {
+        pollHandler.removeCallbacks(batteryPoll);
+        pollHandler.postDelayed(batteryPoll, F91KeplerConstants.BATTERY_POLL_FIRST_MS);
         unbondedDrops = 0;
         bondWatch().onInitialized();
         F91KeplerPairAgainReceiver.cancelNotification(getContext(), getDevice().getAddress());
@@ -650,6 +727,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             bondWatch().onLinkUp();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+            pollHandler.removeCallbacks(batteryPoll);
+            counterReadsLeft = 0;
             stuckHandler.removeCallbacksAndMessages(null);
             liveHandler.removeCallbacks(liveTick);
             // The queue is dropped without write callbacks, so nothing else would
@@ -691,6 +770,16 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             // Before super: the profile reports (handleDeviceInfo) from within it.
             // A failed read leaves the old value in the profile: keep waiting.
             fwRevisionRead = status == BluetoothGatt.GATT_SUCCESS;
+        }
+        if (F91KeplerConstants.UUID_CHAR_DIAGNOSTICS.equals(characteristic.getUuid())) {
+            onDiagnosticsRead(status == BluetoothGatt.GATT_SUCCESS ? value : null);
+            return true;
+        }
+        if (F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid()) && counterReadsLeft > 0
+                && (status != BluetoothGatt.GATT_SUCCESS
+                    || (value != null && value.length > 0 && value[0] == F91KeplerConstants.REC_COUNTER))) {
+            onCounterRead(status == BluetoothGatt.GATT_SUCCESS ? value : null);
+            return true;
         }
         if (F91KeplerConstants.UUID_CHAR_IMAGE_CONTROL.equals(characteristic.getUuid())) {
             reconcileImage(status == BluetoothGatt.GATT_SUCCESS ? value : null);
