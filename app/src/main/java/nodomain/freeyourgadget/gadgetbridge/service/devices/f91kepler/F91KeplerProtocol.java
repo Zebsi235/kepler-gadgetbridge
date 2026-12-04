@@ -733,11 +733,6 @@ final class F91KeplerProtocol {
     }
 
     /**
-     * Counter payload: KEEP the count (0xFFFF) and set the name. The count is
-     * the wearer's -- it is tapped on the watch -- so the phone never writes
-     * one. An empty name removes the counter (its page is then skipped).
-     */
-    /**
      * A counter record as the watch answers a select + read:
      * {@code [0x02][index][value u16 LE][name]}. Returns {index, value}, or null
      * for anything else (another record type, a bad index, too short).
@@ -768,6 +763,11 @@ final class F91KeplerProtocol {
         return mv == 0 || mv == 0xFFFF ? -1 : mv;
     }
 
+    /**
+     * Counter payload: KEEP the count (0xFFFF) and set the name. The count is
+     * the wearer's -- it is tapped on the watch -- so the phone never writes
+     * one. An empty name removes the counter (its page is then skipped).
+     */
     static byte[] counterName(final String name) {
         final byte[] n = sanitizeCounterName(name).getBytes(StandardCharsets.US_ASCII);
         final byte[] out = new byte[2 + n.length];

@@ -258,6 +258,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // 3.1 gate (has31) is closed until THIS watch has reported its version.
         connectedFw = null;
         fwRevisionRead = false;
+        // This link's voltage comes with its first Diagnostics read.
+        batteryCmd.voltage = -1f;
         tzWideInFlight = false;
         tzWideRefused = false;
         soundCfg = null;
@@ -652,12 +654,16 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
     };
     /** Counter answers still expected from the reads on the air. */
-    private int counterReadsLeft;
+    private volatile int counterReadsLeft;
 
     private void queueBatteryPoll() {
+        // Diagnostics first, so the battery event below carries this voltage. Its own
+        // transaction: a failed read aborts the rest of a transaction, and the battery
+        // sample and the counters must not depend on it.
+        final TransactionBuilder diag = createTransactionBuilder("battery voltage");
+        diag.read(F91KeplerConstants.UUID_CHAR_DIAGNOSTICS);
+        diag.queue();
         final TransactionBuilder builder = createTransactionBuilder("battery and counters");
-        // Diagnostics first, so the battery event below carries this voltage.
-        builder.read(F91KeplerConstants.UUID_CHAR_DIAGNOSTICS);
         batteryInfoProfile.requestBatteryInfo(builder);
         addCounterReads(builder);
         builder.queue();
@@ -692,9 +698,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     private void onDiagnosticsRead(@Nullable final byte[] value) {
         final int mv = F91KeplerProtocol.restedMillivolts(value);
-        if (mv > 0) {
-            batteryCmd.voltage = mv / 1000f;
-        }
+        // No value (failed read, older firmware, not measured): no voltage rather
+        // than storing the last one again.
+        batteryCmd.voltage = mv > 0 ? mv / 1000f : -1f;
     }
 
     @Override
@@ -711,8 +717,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     }
 
     private void onLinkInitialized() {
-        pollHandler.removeCallbacks(batteryPoll);
-        pollHandler.postDelayed(batteryPoll, F91KeplerConstants.BATTERY_POLL_FIRST_MS);
+        // On the main thread, like the poll itself, so only one poll chain runs.
+        pollHandler.post(() -> {
+            pollHandler.removeCallbacks(batteryPoll);
+            pollHandler.postDelayed(batteryPoll, F91KeplerConstants.BATTERY_POLL_FIRST_MS);
+        });
         unbondedDrops = 0;
         bondWatch().onInitialized();
         F91KeplerPairAgainReceiver.cancelNotification(getContext(), getDevice().getAddress());
@@ -775,10 +784,13 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             onDiagnosticsRead(status == BluetoothGatt.GATT_SUCCESS ? value : null);
             return true;
         }
+        // Only a counter's own answer: a failed read carries no type and may belong to
+        // another record read (alarm, sound, chime), whose handlers need it. A failed
+        // counter read aborts its transaction; the next poll starts the count again.
         if (F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid()) && counterReadsLeft > 0
-                && (status != BluetoothGatt.GATT_SUCCESS
-                    || (value != null && value.length > 0 && value[0] == F91KeplerConstants.REC_COUNTER))) {
-            onCounterRead(status == BluetoothGatt.GATT_SUCCESS ? value : null);
+                && status == BluetoothGatt.GATT_SUCCESS
+                && value != null && value.length > 0 && value[0] == F91KeplerConstants.REC_COUNTER) {
+            onCounterRead(value);
             return true;
         }
         if (F91KeplerConstants.UUID_CHAR_IMAGE_CONTROL.equals(characteristic.getUuid())) {
@@ -2582,6 +2594,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 if (has31()) {
                     transfers.queue("set counter name", F91KeplerTransfer.SETTINGS, true,
                             builder -> addCounterName(builder, config.charAt(config.length() - 1) - '0'));
+                    // An empty name resets the count on the watch: show what it holds now.
+                    final TransactionBuilder counters = createTransactionBuilder("read counters");
+                    addCounterReads(counters);
+                    counters.queue();
                 }
                 break;
             }
