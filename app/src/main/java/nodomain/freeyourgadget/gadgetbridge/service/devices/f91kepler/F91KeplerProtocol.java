@@ -16,6 +16,8 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler;
 
+import androidx.annotation.Nullable;
+
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -728,6 +730,37 @@ final class F91KeplerProtocol {
             }
         }
         return out.toString().trim();
+    }
+
+    /**
+     * A counter record as the watch answers a select + read:
+     * {@code [0x02][index][value u16 LE][name]}. Returns {index, value}, or null
+     * for anything else (another record type, a bad index, too short).
+     */
+    @Nullable
+    static int[] counterValue(@Nullable final byte[] rec) {
+        if (rec == null || rec.length < 4 || rec[0] != F91KeplerConstants.REC_COUNTER) {
+            return null;
+        }
+        final int index = rec[1] & 0xFF;
+        if (index >= F91KeplerConstants.COUNTERS) {
+            return null;
+        }
+        return new int[]{index, (rec[2] & 0xFF) | ((rec[3] & 0xFF) << 8)};
+    }
+
+    /**
+     * The battery's rested voltage from a Diagnostics (C2F2) read, in mV, or -1
+     * when the block is too short (older firmware, small MTU) or holds no
+     * measurement yet (0 or 0xFFFF).
+     */
+    static int restedMillivolts(@Nullable final byte[] diag) {
+        final int at = F91KeplerConstants.DIAG_BATTERY_RESTED_MV;
+        if (diag == null || diag.length < at + 2) {
+            return -1;
+        }
+        final int mv = (diag[at] & 0xFF) | ((diag[at + 1] & 0xFF) << 8);
+        return mv == 0 || mv == 0xFFFF ? -1 : mv;
     }
 
     /**

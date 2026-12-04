@@ -212,4 +212,6 @@
     <string name="f91_clear_pairings_confirm_title">Kopplungen der Uhr löschen?</string>
     <string name="f91_clear_pairings_confirm_message">Die Uhr löscht alle Kopplungen und startet neu. Entferne sie danach in Gadgetbridge, vergiss sie in den Bluetooth-Einstellungen von Android und kopple sie neu.</string>
     <string name="f91_control_not_connected">Verbinde zuerst die Uhr.</string>
+    <string name="f91_pref_summary_counter_value">%1$s, steht auf %2$d</string>
+    <string name="f91_pref_summary_counter_unnamed">Kein Name: Die Uhr überspringt diesen Zähler</string>
 </resources>

@@ -174,6 +174,36 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         showSoundSwitches(handler);
         showLive(handler, null);
         enableControls(handler);
+        showCounterValues(handler);
+    }
+
+    /**
+     * Each counter's name with the watch's current count, e.g. "Coffee, now at 12".
+     * The count is what the last read brought (connect, every 15 min, screen opened).
+     */
+    private static void showCounterValues(final DeviceSpecificSettingsHandler handler) {
+        final GBDevice device = handler.getDevice();
+        if (device == null) {
+            return;
+        }
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(device.getAddress());
+        for (int i = 0; i < F91KeplerConstants.COUNTERS; i++) {
+            final EditTextPreference name =
+                    handler.findPreference(F91KeplerConstants.PREF_COUNTER_NAME_PREFIX + i);
+            if (name == null) {
+                continue;
+            }
+            final String valueKey = F91KeplerConstants.PREF_COUNTER_VALUE_PREFIX + i;
+            name.setSummaryProvider(pref -> counterSummary(pref.getContext(),
+                    ((EditTextPreference) pref).getText(), prefs.getInt(valueKey, -1)));
+        }
+    }
+
+    static String counterSummary(final Context context, @Nullable final String name, final int value) {
+        if (name == null || name.trim().isEmpty()) {
+            return context.getString(R.string.f91_pref_summary_counter_unnamed);
+        }
+        return value < 0 ? name : context.getString(R.string.f91_pref_summary_counter_value, name, value);
     }
 
     // --- Live picture ------------------------------------------------------------
@@ -574,6 +604,13 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
                 name.setOnBindEditTextListener(editText -> editText.setFilters(new InputFilter[]{
                         new InputFilter.LengthFilter(F91KeplerConstants.COUNTER_NAME_MAX)}));
             }
+        }
+        showCounterValues(handler);
+        // Fresh counts while the screen is open; the answer comes back as a device update.
+        final GBDevice device = handler.getDevice();
+        if (device != null && device.isInitialized()
+                && F91KeplerFirmware.has31(device.getFirmwareVersion())) {
+            GBApplication.deviceService(device).onReadConfiguration(F91KeplerConstants.READ_COUNTERS);
         }
         setUpSecondZone(handler);
         final Preference soundTest = handler.findPreference(F91KeplerConstants.PREF_SOUND_TEST);

@@ -66,4 +66,6 @@
     <string name="f91_clear_pairings_confirm_title">Erase the watch\'s pairings?</string>
     <string name="f91_clear_pairings_confirm_message">The watch erases all pairings and restarts. Then remove it in Gadgetbridge and forget it in Android\'s Bluetooth settings, and pair it again.</string>
     <string name="f91_control_not_connected">Connect the watch first.</string>
+    <string name="f91_pref_summary_counter_value">%1$s, now at %2$d</string>
+    <string name="f91_pref_summary_counter_unnamed">No name: the watch skips this counter</string>
 </resources>
