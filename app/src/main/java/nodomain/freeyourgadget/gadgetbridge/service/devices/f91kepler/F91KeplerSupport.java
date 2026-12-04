@@ -279,6 +279,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         soundAdopt = false;
         builder.setDeviceState(GBDevice.State.INITIALIZING);
         renameOldDefault();
+        // DIS first: it is readable without encryption, so a watch that refuses
+        // to pair (3.3.7, no press) still tells a phone it never set up which
+        // firmware it runs, and the press hint can be shown. The writes below
+        // are built now, so reading the version earlier does not change them.
+        deviceInfoProfile.requestDeviceInfo(builder);
         if (GBApplication.getPrefs().syncTime()) {
             transfers.add(builder, F91KeplerTransfer.TIME, false, this::addSetTime);
         }
@@ -291,7 +296,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             addDst(b);
             addRadioSchedule(b);
         });
-        deviceInfoProfile.requestDeviceInfo(builder);
         builder.setDeviceState(GBDevice.State.INITIALIZED);
         // The encrypted writes above went through: the bond is good.
         builder.run(this::onLinkInitialized);
@@ -688,7 +692,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      * watch known to have that press (this link's DIS read, else the last one).
      */
     private void maybeShowPressHint() {
-        if (bondWatch().takeRefusedPairing() && F91KeplerFirmware.hasPairingPress(knownFirmware())) {
+        if (F91KeplerFirmware.hasPairingPress(knownFirmware()) && bondWatch().takeRefusedPairing()) {
             LOG.warn("F91 watch refused to pair: showing the lower-left press hint");
             F91KeplerPairAgainReceiver.showPressHint(getContext(), getDevice());
         }
@@ -701,7 +705,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      */
     private BroadcastReceiver bondReceiver;
 
-    private void registerBondReceiver() {
+    private synchronized void registerBondReceiver() {
         if (bondReceiver != null) {
             return;
         }
@@ -727,7 +731,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED);
     }
 
-    private void unregisterBondReceiver() {
+    private synchronized void unregisterBondReceiver() {
         if (bondReceiver == null) {
             return;
         }

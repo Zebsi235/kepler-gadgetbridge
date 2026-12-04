@@ -203,15 +203,12 @@ public class F91KeplerBondWatchTest {
     }
 
     @Test
-    public void anOrdinaryUnbondedDropWithoutAFailedPairingIsNoRefusal() {
+    public void aFailedPairingDoesNotCarryOverToTheNextLink() {
         final F91KeplerBondWatch w = new F91KeplerBondWatch();
         w.onLinkUp();
         w.onBondFailed();
         w.onLinkDown(TIMEOUT, false);
-        assertTrue(w.takeRefusedPairing());
-        w.onLinkUp();
-        w.onInitialized();
-        w.onLinkDown(TIMEOUT, true);
+        // not taken: the next link must decide on its own
         w.onLinkUp();
         w.onLinkDown(TIMEOUT, false);
         assertFalse("the failed pairing belonged to the earlier link", w.takeRefusedPairing());
