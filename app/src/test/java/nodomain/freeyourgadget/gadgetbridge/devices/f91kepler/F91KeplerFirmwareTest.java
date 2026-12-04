@@ -152,4 +152,13 @@ public class F91KeplerFirmwareTest {
         // A different version (not expected within one connection) is taken.
         assertTrue(F91KeplerFirmware.isNewReport("3.1.24-bl", "3.3.2-bl"));
     }
+
+    @Test
+    public void pairingPressFrom337() {
+        assertFalse(F91KeplerFirmware.hasPairingPress("3.3.6"));
+        assertFalse(F91KeplerFirmware.hasPairingPress(null));
+        assertTrue(F91KeplerFirmware.hasPairingPress("3.3.7-rc2-bl"));
+        assertTrue(F91KeplerFirmware.hasPairingPress("3.3.7"));
+        assertTrue(F91KeplerFirmware.hasPairingPress("3.4.0"));
+    }
 }

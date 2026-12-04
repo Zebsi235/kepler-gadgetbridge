@@ -35,6 +35,10 @@ public final class F91KeplerBondWatch {
     private boolean authFailureThisLink;
     private boolean initializedThisLink;
     private boolean offered;
+    private boolean lastLinkRefused;
+    private boolean refusedHinted;
+    private boolean linkUp;
+    private boolean bondFailedThisLink;
 
     /**
      * Disconnect reasons (HCI codes, as onConnectionStateChange reports them)
@@ -67,8 +71,28 @@ public final class F91KeplerBondWatch {
     }
 
     public synchronized void onLinkUp() {
+        linkUp = true;
         authFailureThisLink = false;
         initializedThisLink = false;
+        bondFailedThisLink = false;
+    }
+
+    /**
+     * Android's pairing with the watch ended without a bond (BOND_BONDING to
+     * BOND_NONE). A 3.3.7 watch outside its pairing window answers the pairing
+     * request with "pairing not supported"; Android started that pairing on its
+     * own, so no read or write fails and the link ends with an ordinary status.
+     *
+     * @return true when the link is already down, so the caller should check
+     *         {@link #takeRefusedPairing} now rather than at the next link down
+     */
+    public synchronized boolean onBondFailed() {
+        if (linkUp) {
+            bondFailedThisLink = true;
+            return false;
+        }
+        lastLinkRefused = true;
+        return true;
     }
 
     /**
@@ -107,6 +131,8 @@ public final class F91KeplerBondWatch {
         initializedThisLink = true;
         failedLinks = 0;
         offered = false;
+        lastLinkRefused = false;
+        refusedHinted = false;
     }
 
     /**
@@ -119,8 +145,14 @@ public final class F91KeplerBondWatch {
      */
     public synchronized boolean onLinkDown(final int status, final boolean bonded) {
         final boolean failed = !initializedThisLink && (authFailureThisLink || isSecurityDisconnect(status));
+        // No bond and the security step or the pairing itself failed: the watch
+        // refused to pair (3.3.7 outside the window the lower-left press opens);
+        // see takeRefusedPairing.
+        lastLinkRefused = !bonded && (failed || (!initializedThisLink && bondFailedThisLink));
+        linkUp = false;
         authFailureThisLink = false;
         initializedThisLink = false;
+        bondFailedThisLink = false;
         if (!bonded || !failed) {
             if (!bonded) {
                 failedLinks = 0;
@@ -133,6 +165,20 @@ public final class F91KeplerBondWatch {
             return true;
         }
         return false;
+    }
+
+    /**
+     * After {@link #onLinkDown}: true exactly once per episode when that link
+     * had no bond and failed the security step or the pairing (or a pairing
+     * failed while no link was up), i.e. the watch would not pair
+     * with this phone. One successful initialisation starts a new episode.
+     */
+    public synchronized boolean takeRefusedPairing() {
+        if (!lastLinkRefused || refusedHinted) {
+            return false;
+        }
+        refusedHinted = true;
+        return true;
     }
 
     synchronized int failedLinks() {
