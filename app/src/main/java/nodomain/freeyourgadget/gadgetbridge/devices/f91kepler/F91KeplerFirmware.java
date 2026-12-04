@@ -103,8 +103,8 @@ public final class F91KeplerFirmware {
     public static final int[] MIN_DATE_LAYOUT = {3, 3, 6};
 
     /**
-     * A phone the watch does not know yet may only pair inside the window a
-     * LIGHT press on the Bluetooth screen opens (PAIR, 2 minutes); outside it
+     * A phone the watch does not know yet may only pair inside the window a short
+     * lower-left press on the Bluetooth screen opens (PAIR, 2 minutes); outside it
      * the watch answers the Pairing Request with SMP 0x05 (3.3.7, F-001).
      * A watch with no pairing at all (first setup) still pairs without it.
      */

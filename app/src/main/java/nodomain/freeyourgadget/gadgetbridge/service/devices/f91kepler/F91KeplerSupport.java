@@ -20,7 +20,10 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothProfile;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
@@ -30,6 +33,7 @@ import android.text.format.DateFormat;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import org.apache.commons.lang3.StringUtils;
@@ -621,6 +625,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void dispose() {
+        unregisterBondReceiver();
         stuckHandler.removeCallbacksAndMessages(null);
         liveDisposed = true;
         liveHandler.removeCallbacksAndMessages(null);
@@ -649,6 +654,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         super.onConnectionStateChange(gatt, status, newState);
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             bondWatch().onLinkUp();
+            registerBondReceiver();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             stuckHandler.removeCallbacksAndMessages(null);
             liveHandler.removeCallbacks(liveTick);
@@ -672,14 +678,65 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 LOG.warn("F91 watch seems to have lost its keys for this phone: offering to pair again");
                 F91KeplerPairAgainReceiver.showNotification(getContext(), getDevice());
             }
-            // 3.3.7: a watch that already knows another phone pairs only after a
-            // LIGHT press on its Bluetooth screen. Only said for a watch known
-            // to have that press (this link's DIS read, else the last one).
-            if (bondWatch().takeRefusedPairing() && F91KeplerFirmware.hasPairingPress(knownFirmware())) {
-                LOG.warn("F91 watch refused to pair: showing the LIGHT press hint");
-                F91KeplerPairAgainReceiver.showPressHint(getContext(), getDevice());
-            }
+            maybeShowPressHint();
         }
+    }
+
+    /**
+     * 3.3.7: a watch that already knows another phone pairs only after a short
+     * press of the lower-left button on its Bluetooth screen. Only said for a
+     * watch known to have that press (this link's DIS read, else the last one).
+     */
+    private void maybeShowPressHint() {
+        if (bondWatch().takeRefusedPairing() && F91KeplerFirmware.hasPairingPress(knownFirmware())) {
+            LOG.warn("F91 watch refused to pair: showing the lower-left press hint");
+            F91KeplerPairAgainReceiver.showPressHint(getContext(), getDevice());
+        }
+    }
+
+    /**
+     * Android pairs with the watch on its own when the first encrypted read or
+     * write goes out, so a refused pairing shows up only as BOND_BONDING to
+     * BOND_NONE, not as a failed read or write.
+     */
+    private BroadcastReceiver bondReceiver;
+
+    private void registerBondReceiver() {
+        if (bondReceiver != null) {
+            return;
+        }
+        final String address = getDevice().getAddress();
+        bondReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(final Context context, final Intent intent) {
+                final BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if (device == null || !address.equalsIgnoreCase(device.getAddress())) {
+                    return;
+                }
+                final int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
+                final int previous = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR);
+                if (previous == BluetoothDevice.BOND_BONDING && state == BluetoothDevice.BOND_NONE) {
+                    LOG.info("F91 pairing ended without a bond");
+                    if (bondWatch().onBondFailed()) {
+                        maybeShowPressHint();
+                    }
+                }
+            }
+        };
+        ContextCompat.registerReceiver(getContext(), bondReceiver,
+                new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED);
+    }
+
+    private void unregisterBondReceiver() {
+        if (bondReceiver == null) {
+            return;
+        }
+        try {
+            getContext().unregisterReceiver(bondReceiver);
+        } catch (final IllegalArgumentException e) {
+            LOG.debug("F91 bond receiver was not registered");
+        }
+        bondReceiver = null;
     }
 
     /** This link's firmware, else the version the watch reported last time. */
