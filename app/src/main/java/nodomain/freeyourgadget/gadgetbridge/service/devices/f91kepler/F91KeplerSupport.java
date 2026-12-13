@@ -635,6 +635,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     public void dispose() {
         liveDisposed = true;   // first: a late link-up must not register the bond receiver again
         unregisterBondReceiver();
+        pressHintHandler.removeCallbacksAndMessages(null);
         stuckHandler.removeCallbacksAndMessages(null);
         liveHandler.removeCallbacksAndMessages(null);
         liveExecutor.shutdownNow();
@@ -687,9 +688,15 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 LOG.warn("F91 watch seems to have lost its keys for this phone: offering to pair again");
                 F91KeplerPairAgainReceiver.showNotification(getContext(), getDevice());
             }
-            maybeShowPressHint();
+            // A little later: Android may report a cancelled pairing only after
+            // the link is down, and that takes this link's refusal back.
+            pressHintHandler.removeCallbacksAndMessages(null);
+            pressHintHandler.postDelayed(this::maybeShowPressHint, PRESS_HINT_DELAY_MS);
         }
     }
+
+    private static final long PRESS_HINT_DELAY_MS = 2000;
+    private final Handler pressHintHandler = new Handler(Looper.getMainLooper());
 
     /**
      * 3.3.7: a watch that already knows another phone pairs only after a short

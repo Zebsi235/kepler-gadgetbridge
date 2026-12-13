@@ -117,10 +117,14 @@ public final class F91KeplerBondWatch {
      * not a refusal (prompt cancelled or unanswered, link lost; see
      * {@link #mayBeRefusal}). The encrypted write that started it then fails
      * too, but that failure is not the watch refusing, so this link is not one.
+     * The news may also come just after the link went down: then it takes back
+     * that link's refusal, unless the hint for it was already taken.
      */
     public synchronized void onPairingAbandoned() {
         if (linkUp) {
             pairingAbandonedThisLink = true;
+        } else {
+            lastLinkRefused = false;
         }
     }
 

@@ -248,4 +248,13 @@ public class F91KeplerBondWatchTest {
         w.onLinkDown(AUTH, false);
         assertTrue(w.takeRefusedPairing());
     }
+
+    @Test
+    public void cancelReportedAfterTheLinkWentDownTakesTheRefusalBack() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onLinkDown(AUTH, false);   // the write failed and the link dropped first
+        w.onPairingAbandoned();      // then Android says the prompt was cancelled
+        assertFalse(w.takeRefusedPairing());
+    }
 }
