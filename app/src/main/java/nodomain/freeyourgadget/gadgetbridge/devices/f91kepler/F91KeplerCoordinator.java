@@ -17,6 +17,7 @@
 package nodomain.freeyourgadget.gadgetbridge.devices.f91kepler;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +31,7 @@ import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceCandidate;
 import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
 import nodomain.freeyourgadget.gadgetbridge.service.DeviceSupport;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.F91KeplerBondReceiver;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.F91KeplerSupport;
 
 /**
@@ -50,6 +52,17 @@ public class F91KeplerCoordinator extends AbstractBLEDeviceCoordinator {
      *  are accepted too so a later rename of the advertised name does not
      *  lock the app out. */
     static final Pattern ADVERTISED_NAMES = Pattern.compile("F91 Kepler|Kepler|Kepler Watch");
+
+    public F91KeplerCoordinator() {
+        // GB creates the coordinator while it scans, before the discovery screen
+        // pairs: from then on a refused pairing is noticed (pairing-press hint).
+        F91KeplerBondReceiver.ensureRegistered(GBApplication.getContext());
+    }
+
+    /** Whether a Bluetooth name is one the watch advertises. */
+    public static boolean isAdvertisedName(@Nullable final String name) {
+        return name != null && ADVERTISED_NAMES.matcher(name).matches();
+    }
 
     @Override
     protected Pattern getSupportedDeviceName() {

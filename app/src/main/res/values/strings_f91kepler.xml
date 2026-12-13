@@ -66,4 +66,8 @@
     <string name="f91_clear_pairings_confirm_title">Erase the watch\'s pairings?</string>
     <string name="f91_clear_pairings_confirm_message">The watch erases all pairings and restarts. Then remove it in Gadgetbridge and forget it in Android\'s Bluetooth settings, and pair it again.</string>
     <string name="f91_control_not_connected">Connect the watch first.</string>
+    <string name="f91kepler_pair_press_title">The watch did not allow pairing</string>
+    <string name="f91kepler_pair_press_text">%1$s already has a phone and pairs with a new one only after a button press. Open the Bluetooth screen on the watch and press the lower-left button once: the watch shows PAIR for 2 minutes. Then connect it again in Gadgetbridge.</string>
+    <string name="f91kepler_pair_again_text_press">%1$s was reset or paired with another phone and lost its pairing with this one, so it cannot connect. Open the Bluetooth screen on the watch and press the lower-left button once (the watch shows PAIR for 2 minutes), then tap Pair again.</string>
+    <string name="f91kepler_pair_again_toast_press">Pairing again with the watch. The watch must show PAIR (Bluetooth screen, lower-left button); accept the pairing request if Android asks.</string>
 </resources>

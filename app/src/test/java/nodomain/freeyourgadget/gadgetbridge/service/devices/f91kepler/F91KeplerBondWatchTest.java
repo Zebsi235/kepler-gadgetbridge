@@ -121,4 +121,387 @@ public class F91KeplerBondWatchTest {
         w.onLinkUp();
         assertEquals(F91KeplerBondWatch.StuckLink.NONE, w.stuckLink(false));
     }
+
+    // --- 3.3.7: the watch refuses to pair outside the press window ---------
+
+    @Test
+    public void anUnbondedLinkThatFailsSecurityIsARefusedPairing() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onOperationStatus(ENCRYPTION);
+        assertFalse("never a pair-again offer without a bond", w.onLinkDown(0x13, false));
+        assertTrue(w.takeRefusedPairing());
+        assertFalse("said once per episode", w.takeRefusedPairing());
+        w.onLinkUp();
+        w.onOperationStatus(AUTH);
+        w.onLinkDown(0x13, false);
+        assertFalse("still the same episode", w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aRefusalByDisconnectStatusCountsToo() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        link(w, AUTH, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aWeakLinkOrABondedFailureIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        link(w, TIMEOUT, false);
+        assertFalse(w.takeRefusedPairing());
+        link(w, KEY_MISSING, true);
+        assertFalse("a bonded failure is the pair-again case", w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aSuccessfulSetupStartsANewEpisode() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        link(w, AUTH, false);
+        assertTrue(w.takeRefusedPairing());
+        w.onLinkUp();
+        w.onInitialized();
+        w.onLinkDown(0x13, true);
+        assertFalse(w.takeRefusedPairing());
+        link(w, AUTH, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aFailureAfterSetupIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onInitialized();
+        w.onOperationStatus(ENCRYPTION);
+        w.onLinkDown(0x13, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    // As on the rig with 3.3.7-rc3: Android starts the pairing itself, the
+    // watch answers 0x05, no read or write fails and the link ends with 8 or 22.
+    @Test
+    public void aFailedPairingOnAnOrdinaryLinkDropIsARefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        assertFalse("checked at link down", w.onBondFailed());
+        assertFalse(w.onLinkDown(TIMEOUT, false));
+        assertTrue(w.takeRefusedPairing());
+        w.onLinkUp();
+        w.onBondFailed();
+        w.onLinkDown(0x16, false);
+        assertFalse("still the same episode", w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aFailedPairingAfterTheLinkIsDownIsARefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onLinkDown(TIMEOUT, false);
+        assertFalse(w.takeRefusedPairing());
+        assertTrue("checked right away", w.onBondFailed());
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aFailedPairingDoesNotCarryOverToTheNextLink() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onBondFailed();
+        w.onLinkDown(TIMEOUT, false);
+        // not taken: the next link must decide on its own
+        w.onLinkUp();
+        w.onLinkDown(TIMEOUT, false);
+        assertFalse("the failed pairing belonged to the earlier link", w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aPairingThatFailsAfterSetupIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onInitialized();
+        w.onBondFailed();
+        w.onLinkDown(TIMEOUT, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void cancelledTimedOutOrDroppedPairingIsNoRefusal() {
+        // AUTH_CANCELED, REMOTE_DEVICE_DOWN, DISCOVERY_IN_PROGRESS, AUTH_TIMEOUT, REMOTE_AUTH_CANCELED
+        for (final int reason : new int[]{3, 4, 5, 6, 8}) {
+            assertFalse("reason " + reason, F91KeplerBondWatch.mayBeRefusal(reason));
+        }
+        // AUTH_FAILED, AUTH_REJECTED ("pairing not supported"), REMOVED (stack default), missing
+        for (final int reason : new int[]{1, 2, 9, -1}) {
+            assertTrue("reason " + reason, F91KeplerBondWatch.mayBeRefusal(reason));
+        }
+    }
+
+    @Test
+    public void cancelledPairingWhoseWriteFailsIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onPairingAbandoned();      // the user cancelled Android's prompt
+        w.onLinkDown(AUTH, false);   // so the encrypted write failed too
+        assertFalse(w.takeRefusedPairing());
+        // the next link really is refused: hint
+        w.onLinkUp();
+        w.onLinkDown(AUTH, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void cancelReportedAfterTheLinkWentDownTakesTheRefusalBack() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onLinkDown(AUTH, false);   // the write failed and the link dropped first
+        w.onPairingAbandoned();      // then Android says the prompt was cancelled
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void cancelReportedAfterTheNextLinkIsUpTakesTheRefusalBack() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onLinkDown(AUTH, false);
+        w.onLinkUp();                // reconnected before the news came
+        w.onPairingAbandoned();
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    // As on the rig (KEP-273, fresh add from GB's discovery screen): Android's
+    // pairing is refused (reason 2) before GB connects anyway; that link's
+    // encrypted write hangs and Android drops it with 22.
+    @Test
+    public void aRefusalJustBeforeTheLinkBelongsToThatLink() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onBondFailed();            // no link yet, no support yet
+        now[0] += 1_500;
+        w.onLinkUp();                // "connect anyway"
+        now[0] += 5_000;
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void anOldRefusalDoesNotCarryToALaterLink() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onBondFailed();
+        now[0] += F91KeplerBondWatch.CARRY_REFUSAL_MS + 1;
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        // the hint for the refusal itself is the receiver's call, at once;
+        // the late link must not bring it back
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCarriedRefusalThenASuccessfulSetupIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onInitialized();
+        w.onLinkDown(TIMEOUT, true);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCancelledPairingBeforeTheLinkIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onPairingAbandoned();      // first setup: the user cancelled Android's prompt
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCancelBeforeTheLinkCoversThatLinksFailedWrite() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onPairingAbandoned();      // first setup, prompt cancelled; then "connect anyway"
+        w.onLinkUp();
+        w.onOperationStatus(ENCRYPTION);
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+        // only that link: a later refused link still gets the hint
+        now[0] += 1_000;
+        w.onLinkUp();
+        w.onOperationStatus(ENCRYPTION);
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aRefusalOnTheLinkWinsOverACarriedCancel() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onPairingAbandoned();      // cancelled before the link
+        w.onLinkUp();
+        w.onBondFailed();            // then refused on this link
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCarriedRefusalIsUsedByOneLinkOnly() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onPairingAbandoned();      // then cancelled on this link after all
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertFalse("not carried twice", w.takeRefusedPairing());
+    }
+
+    @Test
+    public void afterTheSupportIsGoneAPairingFailsWithNoLink() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onLinkUp();
+        w.onSupportGone();           // the device was removed while connected
+        assertTrue("no link up: checked right away", w.onBondFailed());
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    // KEP-276: GB's discovery screen restarts the first connect a second after
+    // the refused pairing (disconnect, then connect again), so the first
+    // support's link is closed without being judged. The refusal must reach
+    // the link that is judged.
+    @Test
+    public void aRefusalOutlivesALinkClosedWithoutBeingJudged() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onBondFailed();            // before any support
+        now[0] += 100;
+        w.onLinkUp();                // first support
+        now[0] += 900;
+        w.onSupportGone();           // "connect anyway" disposes it
+        now[0] += 500;
+        w.onLinkUp();                // second support
+        now[0] += 5_000;
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aRefusalOnALinkClosedWithoutBeingJudgedCarriesOn() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onLinkUp();
+        w.onBondFailed();            // refused on the first support's link
+        w.onSupportGone();
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCancelOnALinkClosedWithoutBeingJudgedCarriesOn() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onPairingAbandoned();      // the latest news: cancelled
+        w.onSupportGone();
+        w.onLinkUp();
+        w.onOperationStatus(ENCRYPTION);
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aRepeatedLinkUpKeepsTheRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onLinkUp();                // the same link reported twice
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aRepeatedLinkDownDoesNotTakeTheRefusalBack() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        w.onLinkDown(0x16, false);   // a second callback, or a failed connect attempt
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCarriedRefusalIsNotUsedAgainAfterItsLinkWasJudged() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+        w.onInitialized();           // a later good setup: new episode
+        w.onLinkDown(0x08, true);
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCancelAfterARefusalOnAnUnjudgedLinkWins() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onLinkUp();
+        w.onBondFailed();
+        w.onPairingAbandoned();      // the latest news on that link
+        w.onSupportGone();
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aFailedConnectAttemptAfterACancelIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onPairingAbandoned();      // first setup cancelled
+        w.onLinkDown(AUTH, false);   // a connect attempt that never came up
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aBondedLinkDownWithNoLinkUpHasNoHint() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();            // no support listening
+        w.onLinkDown(TIMEOUT, true); // the phone has a bond again
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aLateRepeatOfLinkUpKeepsTheCarryWindow() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onBondFailed();
+        now[0] += 1_000;
+        w.onLinkUp();
+        now[0] += F91KeplerBondWatch.CARRY_REFUSAL_MS;
+        w.onLinkUp();                // the same link reported again, late
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void anOldCancelDoesNotHideALaterFailedConnectAttempt() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onPairingAbandoned();
+        now[0] += F91KeplerBondWatch.CARRY_REFUSAL_MS + 1;
+        w.onLinkDown(AUTH, false);   // a connect attempt that never came up
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aBondedLinkDownDropsACarriedRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkDown(TIMEOUT, true); // bonded, no link up
+        w.onLinkUp();                // the bond is removed again, a plain drop
+        w.onLinkDown(TIMEOUT, false);
+        assertFalse(w.takeRefusedPairing());
+    }
 }

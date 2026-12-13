@@ -111,9 +111,6 @@ import nodomain.freeyourgadget.gadgetbridge.service.btle.profiles.deviceinfo.Dev
 public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private static final Logger LOG = LoggerFactory.getLogger(F91KeplerSupport.class);
 
-    /** Per watch address, so it outlives a support object re-created for a reconnect. */
-    private static final Map<String, F91KeplerBondWatch> BOND_WATCHES = new ConcurrentHashMap<>();
-
     private final GBDeviceEventBatteryInfo batteryCmd = new GBDeviceEventBatteryInfo();
     private final GBDeviceEventVersionInfo versionCmd = new GBDeviceEventVersionInfo();
     private final BatteryInfoProfile<F91KeplerSupport> batteryInfoProfile;
@@ -257,6 +254,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // A new connection: forget the previous one's firmware version, so the
         // 3.1 gate (has31) is closed until THIS watch has reported its version.
         connectedFw = null;
+        synchronized (this) {
+            linkInitialized = false;
+            restoresPendingFw = null;
+        }
         fwRevisionRead = false;
         tzWideInFlight = false;
         tzWideRefused = false;
@@ -275,6 +276,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         soundAdopt = false;
         builder.setDeviceState(GBDevice.State.INITIALIZING);
         renameOldDefault();
+        // DIS first: it is readable without encryption, so a watch that refuses
+        // to pair (3.3.7, no press) still tells a phone it never set up which
+        // firmware it runs, and the press hint can be shown. The writes below
+        // are built now, so reading the version earlier does not change them.
+        deviceInfoProfile.requestDeviceInfo(builder);
         if (GBApplication.getPrefs().syncTime()) {
             transfers.add(builder, F91KeplerTransfer.TIME, false, this::addSetTime);
         }
@@ -287,7 +293,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             addDst(b);
             addRadioSchedule(b);
         });
-        deviceInfoProfile.requestDeviceInfo(builder);
         builder.setDeviceState(GBDevice.State.INITIALIZED);
         // The encrypted writes above went through: the bond is good.
         builder.run(this::onLinkInitialized);
@@ -562,7 +567,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     };
 
     private F91KeplerBondWatch bondWatch() {
-        return BOND_WATCHES.computeIfAbsent(getDevice().getAddress(), a -> new F91KeplerBondWatch());
+        return F91KeplerBondReceiver.watch(getDevice().getAddress());
     }
 
     /** Delay between checks on a link stuck after a security failure. */
@@ -621,8 +626,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void dispose() {
+        liveDisposed = true;   // first: a late link-up must not set the refusal listener again
+        clearRefusalListener();
+        pressHintHandler.removeCallbacksAndMessages(null);
         stuckHandler.removeCallbacksAndMessages(null);
-        liveDisposed = true;
         liveHandler.removeCallbacksAndMessages(null);
         liveExecutor.shutdownNow();
         notificationExpiryHandler.removeCallbacksAndMessages(null);
@@ -639,6 +646,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         unbondedDrops = 0;
         bondWatch().onInitialized();
         F91KeplerPairAgainReceiver.cancelNotification(getContext(), getDevice().getAddress());
+        runPendingRestores();
         // The live picture after the connect setup and its image check have settled.
         liveHandler.removeCallbacks(liveTick);
         liveHandler.postDelayed(liveTick, F91KeplerConstants.LIVE_CONNECT_DELAY_MS);
@@ -648,7 +656,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     public void onConnectionStateChange(final BluetoothGatt gatt, final int status, final int newState) {
         super.onConnectionStateChange(gatt, status, newState);
         if (newState == BluetoothProfile.STATE_CONNECTED) {
-            bondWatch().onLinkUp();
+            onBondLinkUp();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             stuckHandler.removeCallbacksAndMessages(null);
             liveHandler.removeCallbacks(liveTick);
@@ -672,7 +680,85 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 LOG.warn("F91 watch seems to have lost its keys for this phone: offering to pair again");
                 F91KeplerPairAgainReceiver.showNotification(getContext(), getDevice());
             }
+            // A little later: Android may report a cancelled pairing only after
+            // the link is down, and that takes this link's refusal back.
+            pressHintHandler.removeCallbacksAndMessages(null);
+            pressHintHandler.postDelayed(this::maybeShowPressHint, PRESS_HINT_DELAY_MS);
         }
+    }
+
+    private static final long PRESS_HINT_DELAY_MS = 2000;
+    private final Handler pressHintHandler = new Handler(Looper.getMainLooper());
+
+    /**
+     * 3.3.7: a watch that already knows another phone pairs only after a short
+     * press of the lower-left button on its Bluetooth screen. Only said for a
+     * watch known to have that press (this link's DIS read, else the last one).
+     */
+    private void maybeShowPressHint() {
+        final String fw = knownFirmware();
+        if (!F91KeplerFirmware.hasPairingPress(fw)) {
+            LOG.info("F91 no press hint: firmware {} has no pairing press", fw);
+        } else if (bondWatch().takeRefusedPairing()) {
+            LOG.warn("F91 watch refused to pair: showing the lower-left press hint");
+            F91KeplerPairAgainReceiver.showPressHint(getContext(), getDevice());
+        } else {
+            LOG.info("F91 no press hint: {}", bondWatch().describe());
+        }
+    }
+
+    /**
+     * Android pairs with the watch on its own when the first encrypted read or
+     * write goes out, so a refused pairing shows up only as BOND_BONDING to
+     * BOND_NONE, not as a failed read or write. {@link F91KeplerBondReceiver}
+     * hears it app-wide (also before this support exists) and calls this
+     * support back when it came after the link was already down.
+     */
+    private final Runnable refusalListener = this::maybeShowPressHint;
+    private boolean refusalListenerSet;
+
+    /**
+     * A link is up. Nothing once disposed: a late callback must not mark a
+     * link up that no one will mark down. The listener goes in first, so an
+     * older support disposed meanwhile no longer finds its own and leaves
+     * this link alone (see clearRefusalListener).
+     */
+    private synchronized void onBondLinkUp() {
+        if (liveDisposed) {
+            return;
+        }
+        final F91KeplerBondWatch watch = bondWatch();
+        // Locked on the per-watch object both supports share, so an older
+        // support's clearRefusalListener runs wholly before or after this.
+        synchronized (watch) {
+            if (!refusalListenerSet) {
+                F91KeplerBondReceiver.ensureRegistered(getContext());
+                F91KeplerBondReceiver.setRefusalListener(getDevice().getAddress(), refusalListener);
+                refusalListenerSet = true;
+            }
+            watch.onLinkUp();
+        }
+    }
+
+    private synchronized void clearRefusalListener() {
+        // Only while it is still ours: a newer support for the same watch may
+        // already be connected, and its link must not be marked gone.
+        if (refusalListenerSet && getDevice() != null) {
+            final F91KeplerBondWatch watch = bondWatch();
+            synchronized (watch) {   // see onBondLinkUp
+                if (F91KeplerBondReceiver.clearRefusalListener(getDevice().getAddress(), refusalListener)) {
+                    watch.onSupportGone();
+                    LOG.info("F91 support closed: {}", watch.describe());
+                }
+            }
+        }
+        refusalListenerSet = false;
+    }
+
+    /** This link's firmware, else the version the watch reported last time. */
+    @Nullable
+    private String knownFirmware() {
+        return connectedFw != null ? connectedFw : getDevice().getFirmwareVersion();
     }
 
     /**
@@ -837,13 +923,48 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         versionCmd.fwVersion = fw;
         connectedFw = fw;
         handleGBDeviceEvent(versionCmd);
+        // DIS is read before the encrypted setup writes (see initializeDevice),
+        // so the restores wait until those went through: on a link the watch
+        // will not secure they would only start more refused pairings.
+        runRestoresOnceInitialized();
+    }
+
+    /** Set when this link's setup writes went through; reset per connection. */
+    private boolean linkInitialized;
+    /** The version whose restores still wait for {@link #linkInitialized}. */
+    @Nullable
+    private String restoresPendingFw;
+
+    private void runRestoresOnceInitialized() {
+        final String fw;
+        synchronized (this) {
+            if (!linkInitialized) {
+                restoresPendingFw = connectedFw;
+                return;
+            }
+            fw = connectedFw;
+            restoresPendingFw = null;
+        }
         resendWideTimezone(fw);
         restorePhoneOwnedConfig(fw);
     }
 
+    private void runPendingRestores() {
+        final String fw;
+        synchronized (this) {
+            linkInitialized = true;
+            fw = restoresPendingFw;
+            restoresPendingFw = null;
+        }
+        if (fw != null) {
+            resendWideTimezone(fw);
+            restorePhoneOwnedConfig(fw);
+        }
+    }
+
     /**
-     * initializeDevice writes the time zone before DIS has been read, so it
-     * always goes as the clamped 2-byte form. Once the version is known, send
+     * initializeDevice builds the time zone write before DIS has reported, so
+     * it always goes as the clamped 2-byte form. Once the version is known, send
      * the full offset to a firmware that takes it -- only when it was clamped.
      */
     private void resendWideTimezone(final String fw) {
@@ -2498,9 +2619,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             }
             case F91KeplerConstants.PREF_BRIGHTNESS: {
                 if (!getDevice().isInitialized()) {
-                    // Nothing to write to: remember it and let handleDeviceInfo
-                    // push it on the next connect, once the firmware is known to
-                    // have F2F2. Without this the change was silently lost.
+                    // Nothing to write to: remember it and let the connect-time
+                    // restores push it on the next connect, once the firmware is
+                    // known to have F2F2. Without this the change was silently lost.
                     GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress())
                             .edit().putBoolean(F91KeplerConstants.PREF_BRIGHTNESS_DIRTY, true).apply();
                     break;
