@@ -289,9 +289,12 @@ public final class F91KeplerBondWatch {
                     && (failed || (!initializedThisLink && bondFailed));
         } else if (bonded) {
             // a connect attempt that never came up, or a repeated link-down:
-            // with a bond there is nothing to hint
+            // with a bond there is nothing to hint, now or for the next link
             lastLinkRefused = false;
-        } else if (failed && abandonedWithoutLinkAt == NONE) {
+            refusedWithoutLinkAt = NONE;
+            abandonedWithoutLinkAt = NONE;
+        } else if (failed && !(abandonedWithoutLinkAt != NONE
+                && clockMs.getAsLong() - abandonedWithoutLinkAt <= CARRY_REFUSAL_MS)) {
             // without a bond it can add a refusal (unless a cancel came last)
             // but not take back one already noted
             lastLinkRefused = true;

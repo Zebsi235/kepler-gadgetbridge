@@ -484,4 +484,24 @@ public class F91KeplerBondWatchTest {
         w.onLinkDown(0x16, false);
         assertTrue(w.takeRefusedPairing());
     }
+
+    @Test
+    public void anOldCancelDoesNotHideALaterFailedConnectAttempt() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onPairingAbandoned();
+        now[0] += F91KeplerBondWatch.CARRY_REFUSAL_MS + 1;
+        w.onLinkDown(AUTH, false);   // a connect attempt that never came up
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aBondedLinkDownDropsACarriedRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkDown(TIMEOUT, true); // bonded, no link up
+        w.onLinkUp();                // the bond is removed again, a plain drop
+        w.onLinkDown(TIMEOUT, false);
+        assertFalse(w.takeRefusedPairing());
+    }
 }
