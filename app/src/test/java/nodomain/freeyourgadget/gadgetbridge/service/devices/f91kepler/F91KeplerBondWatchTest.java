@@ -443,4 +443,45 @@ public class F91KeplerBondWatchTest {
         w.onLinkDown(0x16, false);
         assertFalse(w.takeRefusedPairing());
     }
+
+    @Test
+    public void aCancelAfterARefusalOnAnUnjudgedLinkWins() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onLinkUp();
+        w.onBondFailed();
+        w.onPairingAbandoned();      // the latest news on that link
+        w.onSupportGone();
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aFailedConnectAttemptAfterACancelIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onPairingAbandoned();      // first setup cancelled
+        w.onLinkDown(AUTH, false);   // a connect attempt that never came up
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aBondedLinkDownWithNoLinkUpHasNoHint() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();            // no support listening
+        w.onLinkDown(TIMEOUT, true); // the phone has a bond again
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aLateRepeatOfLinkUpKeepsTheCarryWindow() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onBondFailed();
+        now[0] += 1_000;
+        w.onLinkUp();
+        now[0] += F91KeplerBondWatch.CARRY_REFUSAL_MS;
+        w.onLinkUp();                // the same link reported again, late
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
 }

@@ -125,8 +125,11 @@ public final class F91KeplerBondWatch {
         // A second "link up" with no link down in between (a repeated callback)
         // is still the same link: what happened on it so far must not be lost.
         carryUnjudgedLink();
+        if (!linkUp) {
+            // a repeat keeps the first time: the carry window counts from it
+            linkUpAt = clockMs.getAsLong();
+        }
         linkUp = true;
-        linkUpAt = clockMs.getAsLong();
         authFailureThisLink = false;
         initializedThisLink = false;
         bondFailedThisLink = false;
@@ -183,6 +186,7 @@ public final class F91KeplerBondWatch {
     public synchronized void onPairingAbandoned() {
         if (linkUp) {
             pairingAbandonedThisLink = true;
+            bondFailedThisLink = false;   // the latest pairing result wins
         } else {
             abandonedWithoutLinkAt = clockMs.getAsLong();
         }
@@ -283,9 +287,13 @@ public final class F91KeplerBondWatch {
             // see takeRefusedPairing.
             lastLinkRefused = !bonded && !abandoned
                     && (failed || (!initializedThisLink && bondFailed));
-        } else if (!bonded && failed) {
+        } else if (bonded) {
             // a connect attempt that never came up, or a repeated link-down:
-            // it can add a refusal but not take back one already noted
+            // with a bond there is nothing to hint
+            lastLinkRefused = false;
+        } else if (failed && abandonedWithoutLinkAt == NONE) {
+            // without a bond it can add a refusal (unless a cancel came last)
+            // but not take back one already noted
             lastLinkRefused = true;
         }
         linkUp = false;
