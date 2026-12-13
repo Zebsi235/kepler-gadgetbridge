@@ -365,4 +365,82 @@ public class F91KeplerBondWatchTest {
         assertTrue("no link up: checked right away", w.onBondFailed());
         assertTrue(w.takeRefusedPairing());
     }
+
+    // KEP-276: GB's discovery screen restarts the first connect a second after
+    // the refused pairing (disconnect, then connect again), so the first
+    // support's link is closed without being judged. The refusal must reach
+    // the link that is judged.
+    @Test
+    public void aRefusalOutlivesALinkClosedWithoutBeingJudged() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onBondFailed();            // before any support
+        now[0] += 100;
+        w.onLinkUp();                // first support
+        now[0] += 900;
+        w.onSupportGone();           // "connect anyway" disposes it
+        now[0] += 500;
+        w.onLinkUp();                // second support
+        now[0] += 5_000;
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aRefusalOnALinkClosedWithoutBeingJudgedCarriesOn() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onLinkUp();
+        w.onBondFailed();            // refused on the first support's link
+        w.onSupportGone();
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCancelOnALinkClosedWithoutBeingJudgedCarriesOn() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onPairingAbandoned();      // the latest news: cancelled
+        w.onSupportGone();
+        w.onLinkUp();
+        w.onOperationStatus(ENCRYPTION);
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aRepeatedLinkUpKeepsTheRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onLinkUp();                // the same link reported twice
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aRepeatedLinkDownDoesNotTakeTheRefusalBack() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        w.onLinkDown(0x16, false);   // a second callback, or a failed connect attempt
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
+    public void aCarriedRefusalIsNotUsedAgainAfterItsLinkWasJudged() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onBondFailed();
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+        w.onInitialized();           // a later good setup: new episode
+        w.onLinkDown(0x08, true);
+        w.onLinkUp();
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+    }
 }

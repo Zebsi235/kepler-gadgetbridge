@@ -696,9 +696,14 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      * watch known to have that press (this link's DIS read, else the last one).
      */
     private void maybeShowPressHint() {
-        if (F91KeplerFirmware.hasPairingPress(knownFirmware()) && bondWatch().takeRefusedPairing()) {
+        final String fw = knownFirmware();
+        if (!F91KeplerFirmware.hasPairingPress(fw)) {
+            LOG.info("F91 no press hint: firmware {} has no pairing press", fw);
+        } else if (bondWatch().takeRefusedPairing()) {
             LOG.warn("F91 watch refused to pair: showing the lower-left press hint");
             F91KeplerPairAgainReceiver.showPressHint(getContext(), getDevice());
+        } else {
+            LOG.info("F91 no press hint: {}", bondWatch().describe());
         }
     }
 
@@ -743,6 +748,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             synchronized (watch) {   // see onBondLinkUp
                 if (F91KeplerBondReceiver.clearRefusalListener(getDevice().getAddress(), refusalListener)) {
                     watch.onSupportGone();
+                    LOG.info("F91 support closed: {}", watch.describe());
                 }
             }
         }

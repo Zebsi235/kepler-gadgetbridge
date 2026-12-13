@@ -40,6 +40,8 @@ public final class F91KeplerBondWatch {
     private boolean lastLinkRefused;
     private boolean refusedHinted;
     private boolean linkUp;
+    /** When the current (or last) link came up. */
+    private long linkUpAt;
     private boolean bondFailedThisLink;
     private boolean pairingAbandonedThisLink;
     /** When a possible refusal came while no link was up; {@link #NONE} if not. */
@@ -120,32 +122,53 @@ public final class F91KeplerBondWatch {
     }
 
     public synchronized void onLinkUp() {
+        // A second "link up" with no link down in between (a repeated callback)
+        // is still the same link: what happened on it so far must not be lost.
+        carryUnjudgedLink();
         linkUp = true;
+        linkUpAt = clockMs.getAsLong();
         authFailureThisLink = false;
         initializedThisLink = false;
-        // A pairing refused just before this link (GB's discovery screen pairs
-        // first, then connects anyway) belongs to this link.
-        bondFailedThisLink = refusedWithoutLinkAt != NONE
-                && clockMs.getAsLong() - refusedWithoutLinkAt <= CARRY_REFUSAL_MS;
-        refusedWithoutLinkAt = NONE;
-        // Likewise a cancelled first pairing: the encrypted writes of the link
-        // that follows fail too, and that is no refusal either.
-        pairingAbandonedThisLink = abandonedWithoutLinkAt != NONE
-                && clockMs.getAsLong() - abandonedWithoutLinkAt <= CARRY_REFUSAL_MS;
-        abandonedWithoutLinkAt = NONE;
+        bondFailedThisLink = false;
+        pairingAbandonedThisLink = false;
+        // A pairing result from just before this link (GB's discovery screen
+        // pairs first, then connects anyway) is judged when this link ends, not
+        // taken now: GB may drop this link unjudged and connect again.
     }
 
     /**
-     * The support for this watch went away (device removed, service stopped)
-     * without a link-down callback: no link is up any more, so a pairing that
-     * fails next is not mistaken for one on a link that is gone.
+     * The support for this watch went away (device removed, service stopped,
+     * or GB's discovery screen restarting the first connect) without a
+     * link-down callback: no link is up any more. A pairing result from that
+     * link was never judged, so it carries to the next link like one that
+     * came with no link up.
      */
     public synchronized void onSupportGone() {
+        carryUnjudgedLink();
         linkUp = false;
         authFailureThisLink = false;
         initializedThisLink = false;
         bondFailedThisLink = false;
         pairingAbandonedThisLink = false;
+    }
+
+    /** A link that ends without being judged hands its pairing result on. */
+    private void carryUnjudgedLink() {
+        if (!linkUp || initializedThisLink) {
+            return;
+        }
+        if (bondFailedThisLink) {
+            refusedWithoutLinkAt = clockMs.getAsLong();
+            abandonedWithoutLinkAt = NONE;
+        } else if (pairingAbandonedThisLink) {
+            abandonedWithoutLinkAt = clockMs.getAsLong();
+            refusedWithoutLinkAt = NONE;
+        }
+    }
+
+    /** Whether a pairing result stamped at {@code at} belongs to the current link. */
+    private boolean carriedIntoThisLink(final long at) {
+        return at != NONE && linkUpAt - at <= CARRY_REFUSAL_MS;
     }
 
     /**
@@ -185,6 +208,7 @@ public final class F91KeplerBondWatch {
             // the latest pairing result wins: a cancel carried in from before
             // this link does not hide a refusal on it
             pairingAbandonedThisLink = false;
+            abandonedWithoutLinkAt = NONE;
             return false;
         }
         lastLinkRefused = true;
@@ -245,11 +269,25 @@ public final class F91KeplerBondWatch {
      */
     public synchronized boolean onLinkDown(final int status, final boolean bonded) {
         final boolean failed = !initializedThisLink && (authFailureThisLink || isSecurityDisconnect(status));
-        // No bond and the security step or the pairing itself failed: the watch
-        // refused to pair (3.3.7 outside the window the lower-left press opens);
-        // see takeRefusedPairing.
-        lastLinkRefused = !bonded && !pairingAbandonedThisLink
-                && (failed || (!initializedThisLink && bondFailedThisLink));
+        if (linkUp) {
+            // A pairing result from just before this link belongs to it, unless
+            // one on the link itself came later (that one cleared the other).
+            final boolean bondFailed = bondFailedThisLink
+                    || (!pairingAbandonedThisLink && carriedIntoThisLink(refusedWithoutLinkAt));
+            final boolean abandoned = pairingAbandonedThisLink
+                    || (!bondFailedThisLink && carriedIntoThisLink(abandonedWithoutLinkAt));
+            refusedWithoutLinkAt = NONE;     // judged now: used by this link only
+            abandonedWithoutLinkAt = NONE;
+            // No bond and the security step or the pairing itself failed: the watch
+            // refused to pair (3.3.7 outside the window the lower-left press opens);
+            // see takeRefusedPairing.
+            lastLinkRefused = !bonded && !abandoned
+                    && (failed || (!initializedThisLink && bondFailed));
+        } else if (!bonded && failed) {
+            // a connect attempt that never came up, or a repeated link-down:
+            // it can add a refusal but not take back one already noted
+            lastLinkRefused = true;
+        }
         linkUp = false;
         authFailureThisLink = false;
         initializedThisLink = false;
@@ -281,6 +319,13 @@ public final class F91KeplerBondWatch {
         }
         refusedHinted = true;
         return true;
+    }
+
+    /** For the log: why no press hint was shown after a link went down. */
+    public synchronized String describe() {
+        return "refused " + lastLinkRefused + " hinted " + refusedHinted + " link up " + linkUp
+                + " refusal carried " + (refusedWithoutLinkAt != NONE)
+                + " cancel carried " + (abandonedWithoutLinkAt != NONE);
     }
 
     synchronized int failedLinks() {
