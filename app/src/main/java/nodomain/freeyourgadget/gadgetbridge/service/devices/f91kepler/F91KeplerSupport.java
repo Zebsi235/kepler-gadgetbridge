@@ -656,8 +656,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     public void onConnectionStateChange(final BluetoothGatt gatt, final int status, final int newState) {
         super.onConnectionStateChange(gatt, status, newState);
         if (newState == BluetoothProfile.STATE_CONNECTED) {
-            bondWatch().onLinkUp();
-            setRefusalListener();
+            onBondLinkUp();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             stuckHandler.removeCallbacksAndMessages(null);
             liveHandler.removeCallbacks(liveTick);
@@ -713,13 +712,22 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private final Runnable refusalListener = this::maybeShowPressHint;
     private boolean refusalListenerSet;
 
-    private synchronized void setRefusalListener() {
-        if (refusalListenerSet || liveDisposed) {
+    /**
+     * A link is up. Nothing once disposed: a late callback must not mark a
+     * link up that no one will mark down. The listener goes in first, so an
+     * older support disposed meanwhile no longer finds its own and leaves
+     * this link alone (see clearRefusalListener).
+     */
+    private synchronized void onBondLinkUp() {
+        if (liveDisposed) {
             return;
         }
-        F91KeplerBondReceiver.ensureRegistered(getContext());
-        F91KeplerBondReceiver.setRefusalListener(getDevice().getAddress(), refusalListener);
-        refusalListenerSet = true;
+        if (!refusalListenerSet) {
+            F91KeplerBondReceiver.ensureRegistered(getContext());
+            F91KeplerBondReceiver.setRefusalListener(getDevice().getAddress(), refusalListener);
+            refusalListenerSet = true;
+        }
+        bondWatch().onLinkUp();
     }
 
     private synchronized void clearRefusalListener() {

@@ -44,6 +44,8 @@ public final class F91KeplerBondWatch {
     private boolean pairingAbandonedThisLink;
     /** When a possible refusal came while no link was up; {@link #NONE} if not. */
     private long refusedWithoutLinkAt = NONE;
+    /** When a cancelled or unanswered pairing came while no link was up; {@link #NONE} if not. */
+    private long abandonedWithoutLinkAt = NONE;
 
     private static final long NONE = Long.MIN_VALUE;
     /**
@@ -126,7 +128,11 @@ public final class F91KeplerBondWatch {
         bondFailedThisLink = refusedWithoutLinkAt != NONE
                 && clockMs.getAsLong() - refusedWithoutLinkAt <= CARRY_REFUSAL_MS;
         refusedWithoutLinkAt = NONE;
-        pairingAbandonedThisLink = false;
+        // Likewise a cancelled first pairing: the encrypted writes of the link
+        // that follows fail too, and that is no refusal either.
+        pairingAbandonedThisLink = abandonedWithoutLinkAt != NONE
+                && clockMs.getAsLong() - abandonedWithoutLinkAt <= CARRY_REFUSAL_MS;
+        abandonedWithoutLinkAt = NONE;
     }
 
     /**
@@ -154,6 +160,8 @@ public final class F91KeplerBondWatch {
     public synchronized void onPairingAbandoned() {
         if (linkUp) {
             pairingAbandonedThisLink = true;
+        } else {
+            abandonedWithoutLinkAt = clockMs.getAsLong();
         }
         // also when a new link is already up: the news may be about the last one
         lastLinkRefused = false;
@@ -178,6 +186,7 @@ public final class F91KeplerBondWatch {
         }
         lastLinkRefused = true;
         refusedWithoutLinkAt = clockMs.getAsLong();
+        abandonedWithoutLinkAt = NONE;
         return true;
     }
 
@@ -220,6 +229,7 @@ public final class F91KeplerBondWatch {
         lastLinkRefused = false;
         refusedHinted = false;
         refusedWithoutLinkAt = NONE;
+        abandonedWithoutLinkAt = NONE;
     }
 
     /**

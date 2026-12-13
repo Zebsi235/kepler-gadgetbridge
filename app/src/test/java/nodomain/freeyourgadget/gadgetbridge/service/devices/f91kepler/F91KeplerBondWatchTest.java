@@ -318,6 +318,23 @@ public class F91KeplerBondWatchTest {
     }
 
     @Test
+    public void aCancelBeforeTheLinkCoversThatLinksFailedWrite() {
+        final long[] now = {1_000};
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> now[0]);
+        w.onPairingAbandoned();      // first setup, prompt cancelled; then "connect anyway"
+        w.onLinkUp();
+        w.onOperationStatus(ENCRYPTION);
+        w.onLinkDown(0x16, false);
+        assertFalse(w.takeRefusedPairing());
+        // only that link: a later refused link still gets the hint
+        now[0] += 1_000;
+        w.onLinkUp();
+        w.onOperationStatus(ENCRYPTION);
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
     public void aCarriedRefusalIsUsedByOneLinkOnly() {
         final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
         w.onBondFailed();
