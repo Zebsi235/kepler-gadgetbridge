@@ -57,6 +57,30 @@ public final class F91KeplerBondWatch {
         }
     }
 
+    /** Intent extra with the reason a pairing ended without a bond (hidden API name). */
+    static final String EXTRA_UNBOND_REASON = "android.bluetooth.device.extra.REASON";
+
+    /**
+     * Whether a pairing that ended without a bond (BOND_BONDING to BOND_NONE)
+     * may be the watch refusing it. A 3.3.7 watch outside its pairing window
+     * answers "pairing not supported", which Android reports as rejected or
+     * failed. Cancelled prompts, timeouts and a dropped link are not a refusal:
+     * the watch may have no phone at all, so the press hint would be wrong.
+     * An unknown or missing reason counts as a possible refusal.
+     */
+    static boolean mayBeRefusal(final int unbondReason) {
+        switch (unbondReason) {
+            case 3: // UNBOND_REASON_AUTH_CANCELED: the user cancelled the prompt
+            case 4: // UNBOND_REASON_REMOTE_DEVICE_DOWN: the link went away
+            case 5: // UNBOND_REASON_DISCOVERY_IN_PROGRESS
+            case 6: // UNBOND_REASON_AUTH_TIMEOUT: nobody answered the prompt
+            case 8: // UNBOND_REASON_REMOTE_AUTH_CANCELED
+                return false;
+            default:
+                return true;
+        }
+    }
+
     /** GATT read/write statuses that mean "the link is not secure enough". */
     static boolean isSecurityGattStatus(final int status) {
         switch (status) {

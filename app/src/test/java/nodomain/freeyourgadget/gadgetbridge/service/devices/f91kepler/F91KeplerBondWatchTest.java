@@ -223,4 +223,16 @@ public class F91KeplerBondWatchTest {
         w.onLinkDown(TIMEOUT, false);
         assertFalse(w.takeRefusedPairing());
     }
+
+    @Test
+    public void cancelledTimedOutOrDroppedPairingIsNoRefusal() {
+        // AUTH_CANCELED, REMOTE_DEVICE_DOWN, DISCOVERY_IN_PROGRESS, AUTH_TIMEOUT, REMOTE_AUTH_CANCELED
+        for (final int reason : new int[]{3, 4, 5, 6, 8}) {
+            assertFalse("reason " + reason, F91KeplerBondWatch.mayBeRefusal(reason));
+        }
+        // AUTH_FAILED, AUTH_REJECTED ("pairing not supported"), REMOVED (stack default), missing
+        for (final int reason : new int[]{1, 2, 9, -1}) {
+            assertTrue("reason " + reason, F91KeplerBondWatch.mayBeRefusal(reason));
+        }
+    }
 }

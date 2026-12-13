@@ -261,6 +261,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // A new connection: forget the previous one's firmware version, so the
         // 3.1 gate (has31) is closed until THIS watch has reported its version.
         connectedFw = null;
+        synchronized (this) {
+            linkInitialized = false;
+            restoresPendingFw = null;
+        }
         fwRevisionRead = false;
         tzWideInFlight = false;
         tzWideRefused = false;
@@ -629,9 +633,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void dispose() {
+        liveDisposed = true;   // first: a late link-up must not register the bond receiver again
         unregisterBondReceiver();
         stuckHandler.removeCallbacksAndMessages(null);
-        liveDisposed = true;
         liveHandler.removeCallbacksAndMessages(null);
         liveExecutor.shutdownNow();
         notificationExpiryHandler.removeCallbacksAndMessages(null);
@@ -648,6 +652,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         unbondedDrops = 0;
         bondWatch().onInitialized();
         F91KeplerPairAgainReceiver.cancelNotification(getContext(), getDevice().getAddress());
+        runPendingRestores();
         // The live picture after the connect setup and its image check have settled.
         liveHandler.removeCallbacks(liveTick);
         liveHandler.postDelayed(liveTick, F91KeplerConstants.LIVE_CONNECT_DELAY_MS);
@@ -706,7 +711,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private BroadcastReceiver bondReceiver;
 
     private synchronized void registerBondReceiver() {
-        if (bondReceiver != null) {
+        if (bondReceiver != null || liveDisposed) {
             return;
         }
         final String address = getDevice().getAddress();
@@ -720,7 +725,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 final int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
                 final int previous = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR);
                 if (previous == BluetoothDevice.BOND_BONDING && state == BluetoothDevice.BOND_NONE) {
-                    LOG.info("F91 pairing ended without a bond");
+                    final int reason = intent.getIntExtra(F91KeplerBondWatch.EXTRA_UNBOND_REASON, -1);
+                    LOG.info("F91 pairing ended without a bond, reason {}", reason);
+                    if (!F91KeplerBondWatch.mayBeRefusal(reason)) {
+                        return;
+                    }
                     if (bondWatch().onBondFailed()) {
                         maybeShowPressHint();
                     }
@@ -911,8 +920,43 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         versionCmd.fwVersion = fw;
         connectedFw = fw;
         handleGBDeviceEvent(versionCmd);
+        // DIS is read before the encrypted setup writes (see initializeDevice),
+        // so the restores wait until those went through: on a link the watch
+        // will not secure they would only start more refused pairings.
+        runRestoresOnceInitialized();
+    }
+
+    /** Set when this link's setup writes went through; reset per connection. */
+    private boolean linkInitialized;
+    /** The version whose restores still wait for {@link #linkInitialized}. */
+    @Nullable
+    private String restoresPendingFw;
+
+    private void runRestoresOnceInitialized() {
+        final String fw;
+        synchronized (this) {
+            if (!linkInitialized) {
+                restoresPendingFw = connectedFw;
+                return;
+            }
+            fw = connectedFw;
+            restoresPendingFw = null;
+        }
         resendWideTimezone(fw);
         restorePhoneOwnedConfig(fw);
+    }
+
+    private void runPendingRestores() {
+        final String fw;
+        synchronized (this) {
+            linkInitialized = true;
+            fw = restoresPendingFw;
+            restoresPendingFw = null;
+        }
+        if (fw != null) {
+            resendWideTimezone(fw);
+            restorePhoneOwnedConfig(fw);
+        }
     }
 
     /**
