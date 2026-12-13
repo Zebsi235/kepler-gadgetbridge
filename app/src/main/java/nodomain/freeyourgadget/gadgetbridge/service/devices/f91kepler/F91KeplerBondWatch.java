@@ -39,6 +39,7 @@ public final class F91KeplerBondWatch {
     private boolean refusedHinted;
     private boolean linkUp;
     private boolean bondFailedThisLink;
+    private boolean pairingAbandonedThisLink;
 
     /**
      * Disconnect reasons (HCI codes, as onConnectionStateChange reports them)
@@ -99,6 +100,7 @@ public final class F91KeplerBondWatch {
         authFailureThisLink = false;
         initializedThisLink = false;
         bondFailedThisLink = false;
+        pairingAbandonedThisLink = false;
     }
 
     /**
@@ -110,6 +112,18 @@ public final class F91KeplerBondWatch {
      * @return true when the link is already down, so the caller should check
      *         {@link #takeRefusedPairing} now rather than at the next link down
      */
+    /**
+     * Android's pairing on this link ended without a bond for a reason that is
+     * not a refusal (prompt cancelled or unanswered, link lost; see
+     * {@link #mayBeRefusal}). The encrypted write that started it then fails
+     * too, but that failure is not the watch refusing, so this link is not one.
+     */
+    public synchronized void onPairingAbandoned() {
+        if (linkUp) {
+            pairingAbandonedThisLink = true;
+        }
+    }
+
     public synchronized boolean onBondFailed() {
         if (linkUp) {
             bondFailedThisLink = true;
@@ -172,11 +186,13 @@ public final class F91KeplerBondWatch {
         // No bond and the security step or the pairing itself failed: the watch
         // refused to pair (3.3.7 outside the window the lower-left press opens);
         // see takeRefusedPairing.
-        lastLinkRefused = !bonded && (failed || (!initializedThisLink && bondFailedThisLink));
+        lastLinkRefused = !bonded && !pairingAbandonedThisLink
+                && (failed || (!initializedThisLink && bondFailedThisLink));
         linkUp = false;
         authFailureThisLink = false;
         initializedThisLink = false;
         bondFailedThisLink = false;
+        pairingAbandonedThisLink = false;
         if (!bonded || !failed) {
             if (!bonded) {
                 failedLinks = 0;

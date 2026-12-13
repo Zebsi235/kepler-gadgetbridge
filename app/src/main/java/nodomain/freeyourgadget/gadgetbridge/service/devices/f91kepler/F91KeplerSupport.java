@@ -728,6 +728,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                     final int reason = intent.getIntExtra(F91KeplerBondWatch.EXTRA_UNBOND_REASON, -1);
                     LOG.info("F91 pairing ended without a bond, reason {}", reason);
                     if (!F91KeplerBondWatch.mayBeRefusal(reason)) {
+                        bondWatch().onPairingAbandoned();
                         return;
                     }
                     if (bondWatch().onBondFailed()) {
@@ -960,8 +961,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     }
 
     /**
-     * initializeDevice writes the time zone before DIS has been read, so it
-     * always goes as the clamped 2-byte form. Once the version is known, send
+     * initializeDevice builds the time zone write before DIS has reported, so
+     * it always goes as the clamped 2-byte form. Once the version is known, send
      * the full offset to a firmware that takes it -- only when it was clamped.
      */
     private void resendWideTimezone(final String fw) {
@@ -2616,9 +2617,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             }
             case F91KeplerConstants.PREF_BRIGHTNESS: {
                 if (!getDevice().isInitialized()) {
-                    // Nothing to write to: remember it and let handleDeviceInfo
-                    // push it on the next connect, once the firmware is known to
-                    // have F2F2. Without this the change was silently lost.
+                    // Nothing to write to: remember it and let the connect-time
+                    // restores push it on the next connect, once the firmware is
+                    // known to have F2F2. Without this the change was silently lost.
                     GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress())
                             .edit().putBoolean(F91KeplerConstants.PREF_BRIGHTNESS_DIRTY, true).apply();
                     break;

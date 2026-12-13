@@ -235,4 +235,17 @@ public class F91KeplerBondWatchTest {
             assertTrue("reason " + reason, F91KeplerBondWatch.mayBeRefusal(reason));
         }
     }
+
+    @Test
+    public void cancelledPairingWhoseWriteFailsIsNoRefusal() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch();
+        w.onLinkUp();
+        w.onPairingAbandoned();      // the user cancelled Android's prompt
+        w.onLinkDown(AUTH, false);   // so the encrypted write failed too
+        assertFalse(w.takeRefusedPairing());
+        // the next link really is refused: hint
+        w.onLinkUp();
+        w.onLinkDown(AUTH, false);
+        assertTrue(w.takeRefusedPairing());
+    }
 }
