@@ -182,6 +182,9 @@ public final class F91KeplerBondWatch {
     public synchronized boolean onBondFailed() {
         if (linkUp) {
             bondFailedThisLink = true;
+            // the latest pairing result wins: a cancel carried in from before
+            // this link does not hide a refusal on it
+            pairingAbandonedThisLink = false;
             return false;
         }
         lastLinkRefused = true;

@@ -335,6 +335,16 @@ public class F91KeplerBondWatchTest {
     }
 
     @Test
+    public void aRefusalOnTheLinkWinsOverACarriedCancel() {
+        final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
+        w.onPairingAbandoned();      // cancelled before the link
+        w.onLinkUp();
+        w.onBondFailed();            // then refused on this link
+        w.onLinkDown(0x16, false);
+        assertTrue(w.takeRefusedPairing());
+    }
+
+    @Test
     public void aCarriedRefusalIsUsedByOneLinkOnly() {
         final F91KeplerBondWatch w = new F91KeplerBondWatch(() -> 0);
         w.onBondFailed();

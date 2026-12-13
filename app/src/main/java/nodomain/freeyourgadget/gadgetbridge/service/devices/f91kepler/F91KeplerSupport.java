@@ -722,20 +722,29 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (liveDisposed) {
             return;
         }
-        if (!refusalListenerSet) {
-            F91KeplerBondReceiver.ensureRegistered(getContext());
-            F91KeplerBondReceiver.setRefusalListener(getDevice().getAddress(), refusalListener);
-            refusalListenerSet = true;
+        final F91KeplerBondWatch watch = bondWatch();
+        // Locked on the per-watch object both supports share, so an older
+        // support's clearRefusalListener runs wholly before or after this.
+        synchronized (watch) {
+            if (!refusalListenerSet) {
+                F91KeplerBondReceiver.ensureRegistered(getContext());
+                F91KeplerBondReceiver.setRefusalListener(getDevice().getAddress(), refusalListener);
+                refusalListenerSet = true;
+            }
+            watch.onLinkUp();
         }
-        bondWatch().onLinkUp();
     }
 
     private synchronized void clearRefusalListener() {
         // Only while it is still ours: a newer support for the same watch may
         // already be connected, and its link must not be marked gone.
-        if (refusalListenerSet && getDevice() != null
-                && F91KeplerBondReceiver.clearRefusalListener(getDevice().getAddress(), refusalListener)) {
-            bondWatch().onSupportGone();
+        if (refusalListenerSet && getDevice() != null) {
+            final F91KeplerBondWatch watch = bondWatch();
+            synchronized (watch) {   // see onBondLinkUp
+                if (F91KeplerBondReceiver.clearRefusalListener(getDevice().getAddress(), refusalListener)) {
+                    watch.onSupportGone();
+                }
+            }
         }
         refusalListenerSet = false;
     }
