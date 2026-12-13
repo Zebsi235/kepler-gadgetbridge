@@ -16,6 +16,8 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler;
 
+import java.util.function.LongSupplier;
+
 /**
  * Notices when the watch has lost its keys for this phone while the phone still
  * holds a bond: a bond wipe, the safe-pair escape or a reflash on the watch.
@@ -40,6 +42,26 @@ public final class F91KeplerBondWatch {
     private boolean linkUp;
     private boolean bondFailedThisLink;
     private boolean pairingAbandonedThisLink;
+    /** When a possible refusal came while no link was up; {@link #NONE} if not. */
+    private long refusedWithoutLinkAt = NONE;
+
+    private static final long NONE = Long.MIN_VALUE;
+    /**
+     * How long a refused pairing with no link up still belongs to the next link.
+     * Adding the watch from GB's discovery screen pairs first and connects about
+     * a second later ("connect anyway"); that link is the one to judge.
+     */
+    static final long CARRY_REFUSAL_MS = 30_000;
+
+    private final LongSupplier clockMs;
+
+    public F91KeplerBondWatch() {
+        this(() -> System.nanoTime() / 1_000_000L);
+    }
+
+    F91KeplerBondWatch(final LongSupplier clockMs) {
+        this.clockMs = clockMs;
+    }
 
     /**
      * Disconnect reasons (HCI codes, as onConnectionStateChange reports them)
@@ -99,19 +121,27 @@ public final class F91KeplerBondWatch {
         linkUp = true;
         authFailureThisLink = false;
         initializedThisLink = false;
-        bondFailedThisLink = false;
+        // A pairing refused just before this link (GB's discovery screen pairs
+        // first, then connects anyway) belongs to this link.
+        bondFailedThisLink = refusedWithoutLinkAt != NONE
+                && clockMs.getAsLong() - refusedWithoutLinkAt <= CARRY_REFUSAL_MS;
+        refusedWithoutLinkAt = NONE;
         pairingAbandonedThisLink = false;
     }
 
     /**
-     * Android's pairing with the watch ended without a bond (BOND_BONDING to
-     * BOND_NONE). A 3.3.7 watch outside its pairing window answers the pairing
-     * request with "pairing not supported"; Android started that pairing on its
-     * own, so no read or write fails and the link ends with an ordinary status.
-     *
-     * @return true when the link is already down, so the caller should check
-     *         {@link #takeRefusedPairing} now rather than at the next link down
+     * The support for this watch went away (device removed, service stopped)
+     * without a link-down callback: no link is up any more, so a pairing that
+     * fails next is not mistaken for one on a link that is gone.
      */
+    public synchronized void onSupportGone() {
+        linkUp = false;
+        authFailureThisLink = false;
+        initializedThisLink = false;
+        bondFailedThisLink = false;
+        pairingAbandonedThisLink = false;
+    }
+
     /**
      * Android's pairing on this link ended without a bond for a reason that is
      * not a refusal (prompt cancelled or unanswered, link lost; see
@@ -127,14 +157,27 @@ public final class F91KeplerBondWatch {
         }
         // also when a new link is already up: the news may be about the last one
         lastLinkRefused = false;
+        refusedWithoutLinkAt = NONE;
     }
 
+    /**
+     * Android's pairing with the watch ended without a bond (BOND_BONDING to
+     * BOND_NONE). A 3.3.7 watch outside its pairing window answers the pairing
+     * request with "pairing not supported"; Android started that pairing on its
+     * own, so no read or write fails and the link ends with an ordinary status.
+     * With no link up the news is about the link that just ended, or about the
+     * next one: GB's discovery screen pairs before it connects.
+     *
+     * @return true when the link is already down, so the caller should check
+     *         {@link #takeRefusedPairing} now rather than at the next link down
+     */
     public synchronized boolean onBondFailed() {
         if (linkUp) {
             bondFailedThisLink = true;
             return false;
         }
         lastLinkRefused = true;
+        refusedWithoutLinkAt = clockMs.getAsLong();
         return true;
     }
 
@@ -176,6 +219,7 @@ public final class F91KeplerBondWatch {
         offered = false;
         lastLinkRefused = false;
         refusedHinted = false;
+        refusedWithoutLinkAt = NONE;
     }
 
     /**

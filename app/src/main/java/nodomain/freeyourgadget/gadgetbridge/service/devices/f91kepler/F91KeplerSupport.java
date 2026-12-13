@@ -20,10 +20,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothProfile;
-import android.content.BroadcastReceiver;
-import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,7 +30,6 @@ import android.text.format.DateFormat;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import org.apache.commons.lang3.StringUtils;
@@ -114,9 +110,6 @@ import nodomain.freeyourgadget.gadgetbridge.service.btle.profiles.deviceinfo.Dev
  */
 public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private static final Logger LOG = LoggerFactory.getLogger(F91KeplerSupport.class);
-
-    /** Per watch address, so it outlives a support object re-created for a reconnect. */
-    private static final Map<String, F91KeplerBondWatch> BOND_WATCHES = new ConcurrentHashMap<>();
 
     private final GBDeviceEventBatteryInfo batteryCmd = new GBDeviceEventBatteryInfo();
     private final GBDeviceEventVersionInfo versionCmd = new GBDeviceEventVersionInfo();
@@ -574,7 +567,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     };
 
     private F91KeplerBondWatch bondWatch() {
-        return BOND_WATCHES.computeIfAbsent(getDevice().getAddress(), a -> new F91KeplerBondWatch());
+        return F91KeplerBondReceiver.watch(getDevice().getAddress());
     }
 
     /** Delay between checks on a link stuck after a security failure. */
@@ -633,8 +626,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void dispose() {
-        liveDisposed = true;   // first: a late link-up must not register the bond receiver again
-        unregisterBondReceiver();
+        liveDisposed = true;   // first: a late link-up must not set the refusal listener again
+        clearRefusalListener();
         pressHintHandler.removeCallbacksAndMessages(null);
         stuckHandler.removeCallbacksAndMessages(null);
         liveHandler.removeCallbacksAndMessages(null);
@@ -664,7 +657,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         super.onConnectionStateChange(gatt, status, newState);
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             bondWatch().onLinkUp();
-            registerBondReceiver();
+            setRefusalListener();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             stuckHandler.removeCallbacksAndMessages(null);
             liveHandler.removeCallbacks(liveTick);
@@ -713,51 +706,30 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     /**
      * Android pairs with the watch on its own when the first encrypted read or
      * write goes out, so a refused pairing shows up only as BOND_BONDING to
-     * BOND_NONE, not as a failed read or write.
+     * BOND_NONE, not as a failed read or write. {@link F91KeplerBondReceiver}
+     * hears it app-wide (also before this support exists) and calls this
+     * support back when it came after the link was already down.
      */
-    private BroadcastReceiver bondReceiver;
+    private final Runnable refusalListener = this::maybeShowPressHint;
+    private boolean refusalListenerSet;
 
-    private synchronized void registerBondReceiver() {
-        if (bondReceiver != null || liveDisposed) {
+    private synchronized void setRefusalListener() {
+        if (refusalListenerSet || liveDisposed) {
             return;
         }
-        final String address = getDevice().getAddress();
-        bondReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(final Context context, final Intent intent) {
-                final BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-                if (device == null || !address.equalsIgnoreCase(device.getAddress())) {
-                    return;
-                }
-                final int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
-                final int previous = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR);
-                if (previous == BluetoothDevice.BOND_BONDING && state == BluetoothDevice.BOND_NONE) {
-                    final int reason = intent.getIntExtra(F91KeplerBondWatch.EXTRA_UNBOND_REASON, -1);
-                    LOG.info("F91 pairing ended without a bond, reason {}", reason);
-                    if (!F91KeplerBondWatch.mayBeRefusal(reason)) {
-                        bondWatch().onPairingAbandoned();
-                        return;
-                    }
-                    if (bondWatch().onBondFailed()) {
-                        maybeShowPressHint();
-                    }
-                }
-            }
-        };
-        ContextCompat.registerReceiver(getContext(), bondReceiver,
-                new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED);
+        F91KeplerBondReceiver.ensureRegistered(getContext());
+        F91KeplerBondReceiver.setRefusalListener(getDevice().getAddress(), refusalListener);
+        refusalListenerSet = true;
     }
 
-    private synchronized void unregisterBondReceiver() {
-        if (bondReceiver == null) {
-            return;
+    private synchronized void clearRefusalListener() {
+        // Only while it is still ours: a newer support for the same watch may
+        // already be connected, and its link must not be marked gone.
+        if (refusalListenerSet && getDevice() != null
+                && F91KeplerBondReceiver.clearRefusalListener(getDevice().getAddress(), refusalListener)) {
+            bondWatch().onSupportGone();
         }
-        try {
-            getContext().unregisterReceiver(bondReceiver);
-        } catch (final IllegalArgumentException e) {
-            LOG.debug("F91 bond receiver was not registered");
-        }
-        bondReceiver = null;
+        refusalListenerSet = false;
     }
 
     /** This link's firmware, else the version the watch reported last time. */
