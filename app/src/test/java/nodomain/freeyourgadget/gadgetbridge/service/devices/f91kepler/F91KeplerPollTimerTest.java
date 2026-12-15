@@ -21,18 +21,23 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
 import android.app.AlarmManager;
+import android.app.Application;
 import android.content.Context;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
+import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 import java.util.concurrent.TimeUnit;
 
-import nodomain.freeyourgadget.gadgetbridge.test.TestBase;
-
-public class F91KeplerPollTimerTest extends TestBase {
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28, application = Application.class)
+public class F91KeplerPollTimerTest {
     private static final long FIRST_MS = 10_000;
     private static final long INTERVAL_MS = 15 * 60_000;
 
@@ -42,7 +47,7 @@ public class F91KeplerPollTimerTest extends TestBase {
     @Before
     public void createTimer() {
         runs = 0;
-        timer = new F91KeplerPollTimer(getContext(), INTERVAL_MS, () -> runs++);
+        timer = new F91KeplerPollTimer(RuntimeEnvironment.getApplication(), INTERVAL_MS, () -> runs++);
     }
 
     private void pass(final long ms) {
@@ -50,7 +55,7 @@ public class F91KeplerPollTimerTest extends TestBase {
     }
 
     private Object nextAlarm() {
-        return Shadows.shadowOf((AlarmManager) getContext().getSystemService(Context.ALARM_SERVICE))
+        return Shadows.shadowOf((AlarmManager) RuntimeEnvironment.getApplication().getSystemService(Context.ALARM_SERVICE))
                 .peekNextScheduledAlarm();
     }
 
@@ -62,6 +67,18 @@ public class F91KeplerPollTimerTest extends TestBase {
         pass(1);
         assertEquals(1, runs);
         assertNotNull(nextAlarm());
+    }
+
+    @Test
+    @Config(sdk = 23)
+    public void beforeAndroid7TheHandlerRepeats() {
+        timer.start(FIRST_MS);
+        pass(FIRST_MS);
+        pass(INTERVAL_MS);
+        assertEquals(2, runs);
+        timer.stop();
+        pass(INTERVAL_MS);
+        assertEquals(2, runs);
     }
 
     @Test

@@ -111,8 +111,10 @@ import nodomain.freeyourgadget.gadgetbridge.service.btle.profiles.deviceinfo.Dev
 public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private static final Logger LOG = LoggerFactory.getLogger(F91KeplerSupport.class);
 
-    /** Rested battery voltage from the last Diagnostics read, -1 = none. */
+    /** Rested battery voltage from this link's last Diagnostics read, -1 = none. */
     private volatile float batteryVoltage = -1f;
+    /** {@link #batteryVoltage} was just read and is not stored as a sample yet. */
+    private volatile boolean batteryVoltageFresh;
     private final GBDeviceEventVersionInfo versionCmd = new GBDeviceEventVersionInfo();
     private final BatteryInfoProfile<F91KeplerSupport> batteryInfoProfile;
     private final DeviceInfoProfile<F91KeplerSupport> deviceInfoProfile;
@@ -711,6 +713,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // No value (failed read, older firmware, not measured): no voltage rather
         // than storing the last one again.
         batteryVoltage = mv > 0 ? mv / 1000f : -1f;
+        batteryVoltageFresh = mv > 0;
     }
 
     @Override
@@ -1019,8 +1022,17 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // A new event each time: it is stored on another thread, later.
         final GBDeviceEventBatteryInfo battery = new GBDeviceEventBatteryInfo();
         battery.level = (short) info.getPercentCharged();
-        battery.voltage = batteryVoltage;
+        final float voltage = batteryVoltage;
+        final boolean fresh = batteryVoltageFresh;
+        batteryVoltageFresh = false;
+        battery.voltage = fresh ? voltage : -1f;
         handleGBDeviceEvent(battery);
+        if (!fresh && voltage > 0) {
+            // A level change between two polls: the battery screen keeps the last
+            // voltage, but it is not stored again as if it had just been measured.
+            getDevice().setBatteryVoltage(voltage, 0);
+            getDevice().sendDeviceUpdateIntent(getContext());
+        }
     }
 
     private void handleDeviceInfo(final DeviceInfo info) {
