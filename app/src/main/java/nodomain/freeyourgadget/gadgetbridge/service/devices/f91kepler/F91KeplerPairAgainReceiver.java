@@ -32,6 +32,7 @@ import org.slf4j.LoggerFactory;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
+import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerFirmware;
 import nodomain.freeyourgadget.gadgetbridge.activities.ControlCenterv2;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.util.BondingUtil;
@@ -63,7 +64,9 @@ public class F91KeplerPairAgainReceiver extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         final Intent open = new Intent(context, ControlCenterv2.class)
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        final String text = context.getString(R.string.f91kepler_pair_again_text, device.getAliasOrName());
+        // 3.3.7: the watch has dropped this phone, so it pairs only after the press
+        final String text = context.getString(F91KeplerFirmware.hasPairingPress(device.getFirmwareVersion())
+                ? R.string.f91kepler_pair_again_text_press : R.string.f91kepler_pair_again_text, device.getAliasOrName());
         final Notification notification = new NotificationCompat.Builder(context, GB.NOTIFICATION_CHANNEL_ID_DEVICE_WARNINGS)
                 .setSmallIcon(R.drawable.ic_warning)
                 .setContentTitle(context.getString(R.string.f91kepler_pair_again_title))
@@ -74,6 +77,25 @@ public class F91KeplerPairAgainReceiver extends BroadcastReceiver {
                 .setAutoCancel(true)
                 .build();
         GB.notify(id, notification, context);
+    }
+
+    /**
+     * 3.3.7: the watch would not pair with this phone because pairing is closed.
+     * Says how to open it; the same notification slot as the pair-again offer.
+     */
+    static void showPressHint(final Context context, final GBDevice device) {
+        final Intent open = new Intent(context, ControlCenterv2.class)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        final String text = context.getString(R.string.f91kepler_pair_press_text, device.getAliasOrName());
+        final Notification notification = new NotificationCompat.Builder(context, GB.NOTIFICATION_CHANNEL_ID_DEVICE_WARNINGS)
+                .setSmallIcon(R.drawable.ic_warning)
+                .setContentTitle(context.getString(R.string.f91kepler_pair_press_title))
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true)
+                .build();
+        GB.notify(notificationId(device.getAddress()), notification, context);
     }
 
     /** The single id used up to v0.94: an offer shown before the update goes too. */
@@ -122,7 +144,10 @@ public class F91KeplerPairAgainReceiver extends BroadcastReceiver {
                 }
             }
             LOG.info("pair again: bond state now {}, reconnecting", bt.getBondState());
-            GB.toast(context, context.getString(R.string.f91kepler_pair_again_toast), Toast.LENGTH_LONG, GB.INFO);
+            // 3.3.7: the watch has dropped this phone, so it is a new phone to it
+            GB.toast(context, context.getString(F91KeplerFirmware.hasPairingPress(device.getFirmwareVersion())
+                    ? R.string.f91kepler_pair_again_toast_press : R.string.f91kepler_pair_again_toast),
+                    Toast.LENGTH_LONG, GB.INFO);
             GBApplication.deviceService(device).connect();
         } catch (final Exception e) {
             LOG.error("pair again failed", e);
