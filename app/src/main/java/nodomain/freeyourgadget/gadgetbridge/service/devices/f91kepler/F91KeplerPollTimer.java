@@ -28,7 +28,9 @@ import androidx.annotation.RequiresApi;
 /**
  * Runs a task on the main thread at an interval that also counts the time the
  * phone sleeps (a Handler's delay does not). It never wakes the phone: a run
- * that falls due in deep sleep happens as soon as the phone is awake again.
+ * that falls due in deep sleep waits until the phone is awake again.
+ * The interval is a minimum: some phones give even an exact alarm a window
+ * (675 s for 15 min seen on a OnePlus with Android 12), so a run can be late.
  * May be started and stopped from any thread.
  */
 final class F91KeplerPollTimer {
