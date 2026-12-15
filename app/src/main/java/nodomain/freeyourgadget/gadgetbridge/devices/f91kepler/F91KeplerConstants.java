@@ -347,6 +347,15 @@ public final class F91KeplerConstants {
     public static final String PREF_QUIET_TEXT = "f91_quiet_text";
     /** Counter names (fw 3.1); empty = counter not in use. */
     public static final String PREF_COUNTER_NAME_PREFIX = "f91_counter_name_";
+    /** The watch's current count per counter (int, -1 = not read yet); shown, never sent. */
+    public static final String PREF_COUNTER_VALUE_PREFIX = "f91_counter_value_";
+    /** onReadConfiguration key: read the three counter values now (settings screen opened). */
+    public static final String READ_COUNTERS = "f91_read_counters";
+    /** Diagnostics (C2F2) offset of the battery's rested voltage, u16 LE mV. */
+    public static final int DIAG_BATTERY_RESTED_MV = 37;
+    /** First battery/counter poll after the connect setup, then the interval. */
+    public static final long BATTERY_POLL_FIRST_MS = 10_000;
+    public static final long BATTERY_POLL_MS = 15 * 60_000;
     /** The two PreferenceCategory keys that hold the rest of the 3.1 settings
      *  (res/xml/devicesettings_f91kepler_31_face.xml / _31_screens.xml); hidden
      *  by F91KeplerSettingsCustomizer until the watch reports firmware 3.1. */

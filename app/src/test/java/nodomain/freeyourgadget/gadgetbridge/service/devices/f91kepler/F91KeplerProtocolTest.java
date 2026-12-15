@@ -588,4 +588,40 @@ public class F91KeplerProtocolTest {
         assertEquals(0x4000 | F91KeplerConstants.SND_CALL,
                 F91KeplerProtocol.soundFlags(0x4000, false, true, false, false));
     }
+
+    @Test
+    public void counterValueReadsTheWatchsAnswer() {
+        final byte[] rec = {0x02, 0x01, 0x0C, 0x01, 'C', 'o', 'f', 'f', 'e', 'e'};
+        assertArrayEquals(new int[]{1, 268}, F91KeplerProtocol.counterValue(rec));
+        assertArrayEquals("no name", new int[]{2, 0}, F91KeplerProtocol.counterValue(new byte[]{0x02, 0x02, 0, 0}));
+    }
+
+    @Test
+    public void counterValueIgnoresOtherAnswers() {
+        assertEquals(null, F91KeplerProtocol.counterValue(null));
+        assertEquals("too short", null, F91KeplerProtocol.counterValue(new byte[]{0x02, 0x00, 0x05}));
+        assertEquals("alarm record", null, F91KeplerProtocol.counterValue(new byte[]{0x01, 0x00, 1, 7, 30, 0}));
+        assertEquals("bad index", null, F91KeplerProtocol.counterValue(new byte[]{0x02, 0x03, 1, 0}));
+    }
+
+    @Test
+    public void restedMillivoltsFromDiagnostics() {
+        final byte[] diag = new byte[52];
+        diag[37] = (byte) 0xAB;   // 2987 mV = 0x0BAB
+        diag[38] = 0x0B;
+        assertEquals(2987, F91KeplerProtocol.restedMillivolts(diag));
+        assertEquals("39 bytes are enough", 2987,
+                F91KeplerProtocol.restedMillivolts(java.util.Arrays.copyOf(diag, 39)));
+    }
+
+    @Test
+    public void restedMillivoltsUnknown() {
+        assertEquals(-1, F91KeplerProtocol.restedMillivolts(null));
+        assertEquals("older firmware or small MTU", -1, F91KeplerProtocol.restedMillivolts(new byte[38]));
+        assertEquals("not measured yet", -1, F91KeplerProtocol.restedMillivolts(new byte[52]));
+        final byte[] diag = new byte[52];
+        diag[37] = (byte) 0xFF;
+        diag[38] = (byte) 0xFF;
+        assertEquals(-1, F91KeplerProtocol.restedMillivolts(diag));
+    }
 }
