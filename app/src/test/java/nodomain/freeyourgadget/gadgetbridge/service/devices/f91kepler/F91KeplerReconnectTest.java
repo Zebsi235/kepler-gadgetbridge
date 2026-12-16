@@ -30,10 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.junit.Test;
-import org.junit.runner.RunWith;
 import org.mockito.MockedStatic;
-import org.robolectric.RobolectricTestRunner;
-import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowSystemClock;
 
@@ -46,11 +43,9 @@ import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.amazfitbip.AmazfitBipSupport;
-import nodomain.freeyourgadget.gadgetbridge.test.GBTestApplication;
+import nodomain.freeyourgadget.gadgetbridge.test.TestBase;
 
-@RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, application = GBTestApplication.class)
-public class F91KeplerReconnectTest {
+public class F91KeplerReconnectTest extends TestBase {
     private final F91KeplerCoordinator coordinator = new F91KeplerCoordinator();
 
     private F91KeplerSupport connect(final String address, final TransactionBuilder writes) {
