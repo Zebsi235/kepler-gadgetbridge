@@ -40,9 +40,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
@@ -66,6 +68,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerImageCode
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerImageStore;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerLivePicture;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerModes;
+import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerSoundSwitch;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerTransfer;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerZone;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.NotificationListener;
@@ -148,13 +151,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private volatile int alarmRangHmLate = -1;
     /** The running read-back was started by an alarm alert (not by the connect). */
     private volatile boolean alarmReadAfterRing;
-    /**
-     * Firmware 3.2 SOUND_CFG as last read from this watch (6 or 8 bytes, no
-     * CRC), null until read. The sound switches are written as a change of
-     * these bytes, so what the companion app or the watch set stays.
-     */
-    private volatile byte[] soundCfg;
-    /** SOUND_CFG select + reads queued and not answered yet (guarded by soundWriteKeys). */
+    /** SOUND_CFG select + reads queued and not answered yet (guarded by this). */
     private int soundReadsPending;
     /** A SOUND_CFG select + read is on the air right now: set when its transaction starts. */
     private volatile boolean soundInFlight;
@@ -166,8 +163,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private volatile boolean chimeToneInFlight;
     /** The connect read adopts the watch's values into the switches; later reads only refresh. */
     private volatile boolean soundAdopt;
-    /** The switches to write once the fresh SOUND_CFG arrives (empty: just adopt the watch's). */
-    private final java.util.Set<String> soundWriteKeys = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
 
     /** Firmware version read over DIS on THIS connection (null until then).
      *  Every 3.1 write is gated on it, not on the cached device version: a
@@ -235,6 +230,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // 3.1 gate (has31) is closed until THIS watch has reported its version.
         connectedFw = null;
         synchronized (this) {
+            soundReadsPending = 0;
             linkInitialized = false;
             restoresPendingFw = null;
         }
@@ -243,13 +239,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         batteryVoltage = -1f;
         tzWideInFlight = false;
         tzWideRefused = false;
-        soundCfg = null;
-        synchronized (soundWriteKeys) {
-            soundReadsPending = 0;
-            // Changes still waiting (a deferred read, a dropped link): the next connect writes them.
-            addSoundDirty(GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()), soundWriteKeys);
-            soundWriteKeys.clear();
-        }
         soundInFlight = false;
         // A snooze change still to send keeps its dirty flag (set on the change, cleared
         // only after all five writes); a read that only showed the watch's value marks nothing.
@@ -886,7 +875,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid()) && soundInFlight) {
             // The answer of the sound read on the air (transactions run one at a time).
             endSoundRead();
-            onSoundCfgRead(status == BluetoothGatt.GATT_SUCCESS ? F91KeplerProtocol.soundCfg(value) : null);
+            onSoundCfgRead(status == BluetoothGatt.GATT_SUCCESS ? F91KeplerProtocol.soundCfg(value) : null, soundAdopt);
             return true;
         }
         if (F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid())
@@ -958,7 +947,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             // Our select failed; its read was cancelled with the rest of the transaction.
             LOG.warn("F91 sound settings select failed with status {}", status);
             endSoundRead();
-            onSoundCfgRead(null);
+            onSoundCfgRead(null, soundAdopt);
             return super.onCharacteristicWrite(gatt, characteristic, status);
         }
         if (status != BluetoothGatt.GATT_SUCCESS && characteristic != null
@@ -1137,8 +1126,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 addForecastAndSun(b31);
             });
             if (F91KeplerFirmware.has32(fw)) {
-                soundAdopt = true;
-                readSoundCfg();             // before the alarm reads
+                readSoundCfg(true);         // before the alarm reads
                 // Changed while away: written; else the watch's snooze is shown.
                 readAlarmSounds();
             }
@@ -1155,10 +1143,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         return F91KeplerFirmware.has32(connectedFw);
     }
 
-    private boolean soundReadDue() {
-        synchronized (soundWriteKeys) {
-            return soundReadsPending > 0;
-        }
+    private synchronized boolean soundReadDue() {
+        return soundReadsPending > 0;
     }
 
     // --- Snooze length (ALARM_SOUND, firmware 3.2) ----------------------------
@@ -1345,22 +1331,21 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         });
     }
 
-    private void endSoundRead() {
+    private synchronized void endSoundRead() {
         soundInFlight = false;
-        synchronized (soundWriteKeys) {
-            if (soundReadsPending > 0) {
-                soundReadsPending--;
-            }
+        if (soundReadsPending > 0) {
+            soundReadsPending--;
         }
     }
 
-    private void readSoundCfg() {
-        synchronized (soundWriteKeys) {
+    private void readSoundCfg(final boolean adopt) {
+        synchronized (this) {
             soundReadsPending++;
         }
         final TransactionBuilder builder = createTransactionBuilder("read sound settings");
         builder.run(() -> {
             counterReadsLeft = 0;
+            soundAdopt = adopt;
             soundInFlight = true;
         });
         builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
@@ -1369,112 +1354,46 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         builder.queue();
     }
 
-    /**
-     * The watch's sound settings. Normally they win: silent mode can be switched
-     * on the watch, and the companion app may have set them. Only a switch the
-     * user changed here while the watch was away is written back.
-     */
-    private void onSoundCfgRead(final byte[] cfg) {
-        final java.util.List<String> keys;
-        synchronized (soundWriteKeys) {
-            keys = new java.util.ArrayList<>(soundWriteKeys);
-            soundWriteKeys.clear();
-        }
-        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+    /** On connect the watch owns untouched switches. Every write starts with a fresh record. */
+    void onSoundCfgRead(final byte[] cfg, final boolean adopt) {
         if (cfg == null) {
-            LOG.warn("F91 sound settings read failed; the sound switches stay as they are");
-            soundAdopt = false;
-            // Not lost: the next 3.2 connect reads the watch and writes these.
-            addSoundDirty(prefs, keys);
+            LOG.warn("F91 sound settings read failed; pending switches will be retried");
             return;
         }
-        soundCfg = cfg;
-        final boolean adopt = soundAdopt;
-        soundAdopt = false;
-        if (adopt) {
-            // Only the switches changed here while away go back; the rest is the watch's.
-            for (final String k : prefs.getStringSet(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS,
-                                                     java.util.Collections.emptySet())) {
-                if (!keys.contains(k)) {
-                    keys.add(k);
+
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+        final Map<F91KeplerSoundSwitch, Long> written = new EnumMap<>(F91KeplerSoundSwitch.class);
+        int flags = F91KeplerProtocol.soundFlags(cfg);
+        synchronized (prefs) {
+            final Set<String> pending = F91KeplerSoundSwitch.pendingKeys(prefs);
+            final GBDeviceEventUpdatePreferences fromWatch = new GBDeviceEventUpdatePreferences();
+            for (final F91KeplerSoundSwitch setting : F91KeplerSoundSwitch.values()) {
+                if (pending.contains(setting.key)) {
+                    if (setting == F91KeplerSoundSwitch.LOST && !F91KeplerFirmware.hasLostAlert(connectedFw)) {
+                        continue;
+                    }
+                    flags = F91KeplerProtocol.soundFlagWith(flags, setting.bit, setting.enabled(prefs));
+                    written.put(setting, setting.revision(prefs));
+                } else if (adopt) {
+                    fromWatch.withPreference(setting.key, (flags & setting.bit) != 0);
                 }
             }
-            prefs.edit().remove(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS).apply();
-        }
-        if (adopt) {
-            // The watch's values, except a switch the user is changing right now. Sent as an
-            // event: it stores them and tells the settings screen, whose customizer
-            // (onDeviceChanged) then shows them.
-            final int f = F91KeplerProtocol.soundFlags(cfg);
-            final GBDeviceEventUpdatePreferences ev = new GBDeviceEventUpdatePreferences();
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_MUTE, f, F91KeplerConstants.SND_SILENT);
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_CALL, f, F91KeplerConstants.SND_CALL);
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_TEXT, f, F91KeplerConstants.SND_TEXT);
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_LOWBATT, f, F91KeplerConstants.SND_LOWBATT);
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_LOST, f, F91KeplerConstants.SND_LOST);
-            evaluateGBDeviceEvent(ev);
-        }
-        if (!keys.isEmpty()) {
-            writeSoundSwitches(keys);       // changes while connected: only their own bits
-        }
-    }
-
-    private static void adoptSwitch(final GBDeviceEventUpdatePreferences ev, final java.util.List<String> pending,
-                                    final String key, final int flags, final int bit) {
-        if (!pending.contains(key)) {
-            ev.withPreference(key, (flags & bit) != 0);
-        }
-    }
-
-    /** The given switches into the freshly read SOUND_CFG; every other bit stays the watch's. */
-    private void writeSoundSwitches(final java.util.List<String> keys) {
-        final byte[] cfg = soundCfg;
-        if (cfg == null) {
-            return;
-        }
-        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
-        int flags = F91KeplerProtocol.soundFlags(cfg);
-        for (final String key : keys) {
-            switch (key) {
-                case F91KeplerConstants.PREF_SOUND_MUTE:
-                    flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_SILENT, prefs.getBoolean(key, false));
-                    break;
-                case F91KeplerConstants.PREF_SOUND_CALL:
-                    flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_CALL, prefs.getBoolean(key, true));
-                    break;
-                case F91KeplerConstants.PREF_SOUND_TEXT:
-                    flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_TEXT, prefs.getBoolean(key, true));
-                    break;
-                case F91KeplerConstants.PREF_SOUND_LOWBATT:
-                    flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_LOWBATT, prefs.getBoolean(key, false));
-                    break;
-                case F91KeplerConstants.PREF_SOUND_LOST:
-                    if (F91KeplerFirmware.hasLostAlert(connectedFw)) {   // 3.2.1: false beeps after radio-off
-                        flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_LOST, prefs.getBoolean(key, false));
-                    }
-                    break;
-                default:
-                    break;
+            if (!fromWatch.preferences.isEmpty()) {
+                evaluateGBDeviceEvent(fromWatch);
             }
         }
-        writeSoundCfg(cfg, flags);
-    }
-
-    private static void addSoundDirty(final SharedPreferences prefs, final java.util.Collection<String> keys) {
-        if (keys.isEmpty()) {
+        if (written.isEmpty()) {
             return;
         }
-        final java.util.Set<String> dirty = new java.util.HashSet<>(
-                prefs.getStringSet(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS, java.util.Collections.emptySet()));
-        dirty.addAll(keys);
-        prefs.edit().putStringSet(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS, dirty).apply();
-    }
-
-    private void writeSoundCfg(final byte[] cfg, final int flags) {
+        final BluetoothGattCharacteristic record = getCharacteristic(F91KeplerConstants.UUID_CHAR_RECORD);
+        if (record == null) {
+            return; // The link went away. A missing characteristic would queue no write.
+        }
         final byte[] frame = F91KeplerProtocol.soundCfgWrite(cfg, flags);
-        soundCfg = java.util.Arrays.copyOfRange(frame, 2, frame.length);
-        transfers.queue("set sound switches", F91KeplerTransfer.SOUNDS, true,
-                        builder -> builder.write(F91KeplerConstants.UUID_CHAR_RECORD, frame));
+        transfers.queue("set sound switches", F91KeplerTransfer.SOUNDS, true, builder -> {
+            builder.write(record, frame);
+            builder.run(() -> F91KeplerSoundSwitch.acknowledge(prefs, written));
+        });
     }
 
     /** True when this connection's firmware is known to have the 3.1 surface. */
@@ -2110,7 +2029,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             counterReadsLeft = 0;
             if (soundInFlight) {
                 endSoundRead();
-                onSoundCfgRead(null);
+                onSoundCfgRead(null, soundAdopt);
             }
             if (alarmSoundInFlight) {
                 onAlarmSoundRead(null);
@@ -2148,10 +2067,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         final boolean raced = alarmReadGen != alarmSetGen;
         alarmReadGen = -1;
         // A sound switch changed during the read-back waited for the select register.
-        if (!soundWriteKeys.isEmpty() && !soundReadDue()) {
-            readSoundCfg();
-        }
         final SharedPreferences soundPrefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+        if (has32() && !soundReadDue() && !F91KeplerSoundSwitch.pendingKeys(soundPrefs).isEmpty()) {
+            readSoundCfg(false);
+        }
         if (has32() && (soundPrefs.getBoolean(F91KeplerConstants.PREF_SOUND_SNOOZE_DIRTY, false)
                 || (F91KeplerFirmware.hasToneChoice(connectedFw)
                     && soundPrefs.getBoolean(F91KeplerConstants.PREF_SOUND_ALARM_TONE_DIRTY, false)))) {
@@ -2604,6 +2523,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     @Override
     public void onSendConfiguration(final String config) {
         super.onSendConfiguration(config);
+        final F91KeplerSoundSwitch soundSwitch = F91KeplerSoundSwitch.forKey(config);
+        if (soundSwitch != null) {
+            if (soundSwitch == F91KeplerSoundSwitch.LOST && getDevice().isInitialized()
+                    && !F91KeplerFirmware.hasLostAlert(connectedFw)) {
+                return;
+            }
+            soundSwitch.markPending(GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()), null);
+            if (getDevice().isInitialized() && has32() && alarmReadGen < 0) {
+                readSoundCfg(false);
+            }
+            return;
+        }
         switch (config) {
             case DeviceSettingsPreferenceConst.PREF_TIMEFORMAT:
                 transfers.queue("set time mode", F91KeplerTransfer.SETTINGS, true, this::addTimeMode);
@@ -2670,32 +2601,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             case F91KeplerConstants.PREF_SLEEP_START:
             case F91KeplerConstants.PREF_SLEEP_END: {
                 transfers.queue("set sleep window", F91KeplerTransfer.SETTINGS, true, builder -> addRadioSchedule(builder));
-                break;
-            }
-            case F91KeplerConstants.PREF_SOUND_LOST:
-                if (getDevice().isInitialized() && !F91KeplerFirmware.hasLostAlert(connectedFw)) {
-                    break;                  // 3.2.1 could beep falsely after a radio-off night
-                }
-                // fall through
-            case F91KeplerConstants.PREF_SOUND_MUTE:
-            case F91KeplerConstants.PREF_SOUND_CALL:
-            case F91KeplerConstants.PREF_SOUND_TEXT:
-            case F91KeplerConstants.PREF_SOUND_LOWBATT: {
-                // connectedFw outlives a disconnect (it is cleared in initializeDevice),
-                // so a pending auto-reconnect must not count as connected.
-                if (getDevice().isInitialized() && has32()) {
-                    // Read first: silent mode may have been switched on the watch, or
-                    // quiet hours in the companion app, since this connect.
-                    soundWriteKeys.add(config);
-                    // An alarm read-back holds the select register: finishAlarmRead reads then.
-                    if (alarmReadGen < 0) {
-                        readSoundCfg();
-                    }
-                } else {
-                    // Away (or not read yet): the next 3.2 connect reads the watch, then writes this.
-                    addSoundDirty(GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()),
-                                  java.util.Collections.singletonList(config));
-                }
                 break;
             }
             case F91KeplerConstants.PREF_SOUND_SNOOZE: {
@@ -2824,18 +2729,13 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 break;
             case SOUNDS:
                 if (has32()) {
-                    // Every switch as the app shows it, into a fresh read of the watch's
-                    // record (read-modify-write as for a single change), and the snooze.
-                    soundWriteKeys.addAll(java.util.Arrays.asList(
-                            F91KeplerConstants.PREF_SOUND_MUTE, F91KeplerConstants.PREF_SOUND_CALL,
-                            F91KeplerConstants.PREF_SOUND_TEXT, F91KeplerConstants.PREF_SOUND_LOWBATT,
-                            F91KeplerConstants.PREF_SOUND_LOST));
                     markSnoozeDirty();
                     // A tone is resent only if its own change is still pending (its flag is
                     // kept until the watch took it); forcing it here would overwrite tones
                     // the companion app set per alarm or as a melody.
                     if (alarmReadGen < 0) {
-                        readSoundCfg();
+                        // A fresh record supplies all bits except the pending switch edits.
+                        readSoundCfg(false);
                         readAlarmSounds();
                     }
                 }
