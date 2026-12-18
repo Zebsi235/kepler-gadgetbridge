@@ -58,6 +58,12 @@ public abstract class AbstractBTLEDeviceSupport extends AbstractBluetoothDeviceS
         return true;
     }
 
+    /** How long to wait for the GATT connection before returning to reconnect handling. */
+    public long getConnectTimeoutMillis(final boolean lowPower) {
+        // Low power allows extra time beyond the link supervision timeout (up to 32 seconds).
+        return lowPower ? 45_000L : 5_000L;
+    }
+
     /**
      * {@link BluetoothProfile#STATE_CONNECTED} is posted after the connection has been opened but
      * BEFORE encryption was established and Service Changed Indication processed.

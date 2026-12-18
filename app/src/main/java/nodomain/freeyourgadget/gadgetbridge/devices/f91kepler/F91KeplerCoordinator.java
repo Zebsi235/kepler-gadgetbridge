@@ -21,17 +21,23 @@ import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsCustomizer;
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractBLEDeviceCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession;
+import nodomain.freeyourgadget.gadgetbridge.entities.Device;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceCandidate;
 import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
 import nodomain.freeyourgadget.gadgetbridge.service.DeviceSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.F91KeplerBondReceiver;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.F91KeplerNotificationState;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.F91KeplerSupport;
 
 /**
@@ -52,6 +58,8 @@ public class F91KeplerCoordinator extends AbstractBLEDeviceCoordinator {
      *  are accepted too so a later rename of the advertised name does not
      *  lock the app out. */
     static final Pattern ADVERTISED_NAMES = Pattern.compile("F91 Kepler|Kepler|Kepler Watch");
+
+    private final Map<String, F91KeplerNotificationState> notifications = new ConcurrentHashMap<>();
 
     public F91KeplerCoordinator() {
         // GB creates the coordinator while it scans, before the discovery screen
@@ -90,7 +98,14 @@ public class F91KeplerCoordinator extends AbstractBLEDeviceCoordinator {
     @NonNull
     @Override
     public DeviceSupport createDeviceSupport(@NonNull final GBDevice device) {
-        return new F91KeplerSupport();
+        final String address = device.getAddress().toUpperCase(Locale.ROOT);
+        return new F91KeplerSupport(notifications.computeIfAbsent(address, key -> new F91KeplerNotificationState()));
+    }
+
+    @Override
+    protected void deleteDevice(@NonNull final GBDevice device, @NonNull final Device storedDevice,
+                                @NonNull final DaoSession session) {
+        notifications.remove(device.getAddress().toUpperCase(Locale.ROOT));
     }
 
     @Override
