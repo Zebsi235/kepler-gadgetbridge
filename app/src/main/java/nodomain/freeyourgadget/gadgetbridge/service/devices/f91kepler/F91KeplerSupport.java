@@ -2728,16 +2728,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 onSetAlarms(new ArrayList<>(DBHelper.getAlarms(getDevice())));
                 break;
             case SOUNDS:
-                if (has32()) {
-                    markSnoozeDirty();
-                    // A tone is resent only if its own change is still pending (its flag is
-                    // kept until the watch took it); forcing it here would overwrite tones
-                    // the companion app set per alarm or as a melody.
-                    if (alarmReadGen < 0) {
-                        // A fresh record supplies all bits except the pending switch edits.
-                        readSoundCfg(false);
-                        readAlarmSounds();
-                    }
+                if (has32() && alarmReadGen < 0) {
+                    // Reread the watch and apply only pending edits. Snooze and tone can differ per alarm.
+                    readSoundCfg(false);
+                    readAlarmSounds();
                 }
                 break;
             case SETTINGS:
