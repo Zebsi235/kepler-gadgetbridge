@@ -26,23 +26,35 @@ import org.robolectric.util.ReflectionHelpers;
 
 import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerSoundSwitch;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BtLEAction;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.test.TestBase;
 
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.ALERT_EVENT_ALARM;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.EVENT_HOURLY_CHIME;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.PREF_ALERT_ALARM;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.PREF_SOUND_CHIME_TONE;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.PREF_SOUND_CHIME_TONE_DIRTY;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.PREF_SOUND_DIRTY_KEYS;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.PREF_SOUND_SNOOZE;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.PREF_SOUND_SNOOZE_DIRTY;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.PREF_TRANSFER_RETRY_PREFIX;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.REC_ALARM;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.REC_ALARM_SOUND;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.REC_EVENT_TONE;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.REC_SOUND_CFG;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.REC_SOUND_PLAY;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.TONE_CHIME_DEFAULT;
+import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.UUID_CHAR_ALERT_EVENT;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.UUID_CHAR_RECORD;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerSoundSwitch.CALL;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerSoundSwitch.LOST;
@@ -104,12 +116,14 @@ public class F91KeplerSoundSwitchTest extends TestBase {
         }
     }
 
-    /** Run queued transactions against the selected sound record, as on a 3.2 watch. */
+    /** Run queued transactions against the simulated watch records. */
     private class RetryLink extends Link {
         final Queue<TransactionBuilder> queued = new ArrayDeque<>();
         final BluetoothGatt gatt = mock(BluetoothGatt.class);
         final byte[] snoozes = {1, 5, 9, 15, 30};
         byte[] soundConfig = F91KeplerProtocol.record(REC_SOUND_CFG, 0, CONFIG);
+        int chimeTone = TONE_CHIME_DEFAULT;
+        int alarmSlotsRead;
         int rejectSlot = -1;
 
         RetryLink() {
@@ -126,17 +140,36 @@ public class F91KeplerSoundSwitchTest extends TestBase {
                 }
                 if (frame[0] == REC_SOUND_CFG) {
                     soundConfig = frame.clone();
-                } else {
-                    assertEquals(REC_ALARM_SOUND, frame[0]);
+                } else if (frame[0] == REC_ALARM_SOUND) {
                     snoozes[frame[1]] = frame[3];
+                } else if (frame[0] == REC_EVENT_TONE) {
+                    assertEquals(EVENT_HOURLY_CHIME, frame[1]);
+                    chimeTone = frame[2];
+                } else {
+                    assertEquals(REC_SOUND_PLAY, frame[0]);
                 }
                 return true;
             });
             when(gatt.readCharacteristic(record)).thenAnswer(call -> {
                 final byte[] select = record.getValue();
                 final byte slot = select[1];
-                final byte[] reply = select[0] == REC_SOUND_CFG ? soundConfig
-                        : new byte[]{REC_ALARM_SOUND, slot, 0, snoozes[slot], 0};
+                final byte[] reply;
+                switch (select[0]) {
+                    case REC_ALARM:
+                        assertEquals(alarmSlotsRead, slot);
+                        alarmSlotsRead++;
+                        reply = new byte[]{REC_ALARM, slot, 0, 7, 30, 0};
+                        break;
+                    case REC_SOUND_CFG:
+                        reply = soundConfig;
+                        break;
+                    case REC_EVENT_TONE:
+                        reply = F91KeplerProtocol.eventTone(slot, chimeTone);
+                        break;
+                    default:
+                        assertEquals(REC_ALARM_SOUND, select[0]);
+                        reply = new byte[]{REC_ALARM_SOUND, slot, 0, snoozes[slot], 0};
+                }
                 return onCharacteristicRead(gatt, record, reply, BluetoothGatt.GATT_SUCCESS);
             });
         }
@@ -177,6 +210,40 @@ public class F91KeplerSoundSwitchTest extends TestBase {
         link.onSendConfiguration(PREF_TRANSFER_RETRY_PREFIX + "SOUNDS");
         assertTrue(link.runQueued());
         assertArrayEquals(new byte[]{REC_SOUND_CFG, 0, 3, 1, 21, 30, 7, 45}, link.soundConfig);
+        assertArrayEquals(original, link.snoozes);
+    }
+
+    @Test
+    public void retryDuringAlarmSlotReadWritesTheHourlyChimeAndPreservesSnoozes() {
+        final RetryLink link = new RetryLink();
+        ReflectionHelpers.setField(link, "connectedFw", "3.3.0");
+        final DeviceCoordinator coordinator = mock(DeviceCoordinator.class);
+        when(link.getDevice().getDeviceCoordinator()).thenReturn(coordinator);
+        final byte[] original = link.snoozes.clone();
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(WATCH);
+        prefs.edit().putString(PREF_SOUND_CHIME_TONE, "5").putBoolean(PREF_ALERT_ALARM, false).apply();
+        link.onSendConfiguration(PREF_SOUND_CHIME_TONE);
+        link.rejectSlot = EVENT_HOURLY_CHIME;
+        assertFalse(link.runQueued());
+        assertEquals(TONE_CHIME_DEFAULT, link.chimeTone);
+        assertTrue(prefs.getBoolean(PREF_SOUND_CHIME_TONE_DIRTY, false));
+
+        link.rejectSlot = -1;
+        assertTrue(link.runQueued()); // Play the preview from the original edit.
+        final BluetoothGattCharacteristic alert = new BluetoothGattCharacteristic(UUID_CHAR_ALERT_EVENT,
+                BluetoothGattCharacteristic.PROPERTY_NOTIFY, 0);
+        link.onCharacteristicChanged(link.gatt, alert, new byte[]{ALERT_EVENT_ALARM});
+        final Iterator<BtLEAction> slots = link.queued.remove().getTransaction().getActions().iterator();
+        while (link.alarmSlotsRead == 0) {
+            assertTrue(slots.next().run(link.gatt));
+        }
+        link.onSendConfiguration(PREF_TRANSFER_RETRY_PREFIX + "SOUNDS");
+        slots.forEachRemaining(action -> assertTrue(action.run(link.gatt)));
+        assertEquals(5, link.alarmSlotsRead);
+        assertEquals(TONE_CHIME_DEFAULT, link.chimeTone);
+        assertTrue(link.runQueued());
+        assertEquals(5, link.chimeTone);
+        assertFalse(prefs.getBoolean(PREF_SOUND_CHIME_TONE_DIRTY, false));
         assertArrayEquals(original, link.snoozes);
     }
 

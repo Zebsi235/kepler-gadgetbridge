@@ -2728,10 +2728,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 onSetAlarms(new ArrayList<>(DBHelper.getAlarms(getDevice())));
                 break;
             case SOUNDS:
-                if (has32() && alarmReadGen < 0) {
+                if (!has32()) {
+                    break;
+                }
+                if (alarmReadGen < 0) {
                     // Reread the watch and apply only pending edits. Snooze and tone can differ per alarm.
                     readSoundCfg(false);
                     readAlarmSounds();
+                } else if (F91KeplerFirmware.hasToneChoice(connectedFw)
+                        && GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress())
+                                .getBoolean(F91KeplerConstants.PREF_SOUND_CHIME_TONE_DIRTY, false)) {
+                    // The chime has its own record. Queue its write behind the active alarm-slot read.
+                    writeChimeTone(false);
                 }
                 break;
             case SETTINGS:
