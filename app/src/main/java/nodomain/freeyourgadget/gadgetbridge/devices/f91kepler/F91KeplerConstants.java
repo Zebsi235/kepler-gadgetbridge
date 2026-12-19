@@ -192,6 +192,8 @@ public final class F91KeplerConstants {
     public static final byte REC_SUN = 0x03;
     /** 7 days, index 0 = today, {@code [condition][high i8][low i8]} in the user's unit. */
     public static final byte REC_FORECAST = 0x04;
+    /** Read-only, 6 slots, index 0 = latest lap; see {@link F91KeplerLaps}. */
+    public static final byte REC_LAP = 0x05;
 
     // Firmware 3.2 sound (docs/FW32_PROTOCOL.md in the firmware repo), Record types.
     /** SOUND_CFG: {@code [flags u16][quietStart u16][quietEnd u16][lowBattPct][bpm]}
@@ -351,16 +353,21 @@ public final class F91KeplerConstants {
     public static final String PREF_COUNTER_VALUE_PREFIX = "f91_counter_value_";
     /** onReadConfiguration key: read the three counter values now (settings screen opened). */
     public static final String READ_COUNTERS = "f91_read_counters";
+    /** The watch's stopwatch laps as last read ({@link F91KeplerLaps#store}); shown, never sent. */
+    public static final String PREF_STOPWATCH_LAPS = "f91_stopwatch_laps";
+    /** onReadConfiguration key: read the stopwatch laps now (settings screen opened). */
+    public static final String READ_LAPS = "f91_read_laps";
     /** Diagnostics (C2F2) offset of the battery's rested voltage, u16 LE mV. */
     public static final int DIAG_BATTERY_RESTED_MV = 37;
     /** First battery/counter poll after the connect setup, then the interval. */
     public static final long BATTERY_POLL_FIRST_MS = 10_000;
     public static final long BATTERY_POLL_MS = 15 * 60_000;
-    /** The two PreferenceCategory keys that hold the rest of the 3.1 settings
+    /** The PreferenceCategory keys that hold the rest of the 3.1 settings
      *  (res/xml/devicesettings_f91kepler_31_face.xml / _31_screens.xml); hidden
      *  by F91KeplerSettingsCustomizer until the watch reports firmware 3.1. */
     public static final String PREF_CATEGORY_FACE_31 = "f91_pref_category_face";
     public static final String PREF_CATEGORY_SCREENS_31 = "f91_pref_category_screens_31";
+    public static final String PREF_CATEGORY_STOPWATCH_31 = "f91_pref_category_stopwatch";
 
     /** Display brightness step, "0".."4" (issue #211). */
     public static final String PREF_BRIGHTNESS = "f91_brightness";

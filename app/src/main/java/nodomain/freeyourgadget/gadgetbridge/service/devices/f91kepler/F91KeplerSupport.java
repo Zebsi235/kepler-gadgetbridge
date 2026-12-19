@@ -67,6 +67,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerCoordinat
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerFirmware;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerImageCodec;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerImageStore;
+import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerLaps;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerLivePicture;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerModes;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerTransfer;
@@ -665,6 +666,21 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      * and then nothing called back.
      */
     private volatile int counterReadsLeft;
+    /** As counterReadsLeft, for the stopwatch lap reads; the reader collects their answers. */
+    private volatile int lapReadsLeft;
+    private volatile F91KeplerLaps.Reader lapReader;
+    /** The laps are read once per link by the poll (they change only when the wearer takes one). */
+    private volatile boolean lapsReadOnLink;
+
+    /**
+     * A new record read starts (transactions run one at a time): a counter or lap read
+     * still "on the air" was dropped without a callback, so it is not waited for any more.
+     */
+    private void endPendingReads() {
+        counterReadsLeft = 0;
+        lapReadsLeft = 0;
+        lapReader = null;
+    }
 
     private void queueBatteryPoll() {
         // Diagnostics first, so the battery event below carries this voltage. Its own
@@ -679,13 +695,21 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         batteryInfoProfile.requestBatteryInfo(builder);
         addCounterReads(builder);
         builder.queue();
+        if (!lapsReadOnLink && F91KeplerFirmware.has31(connectedFw)) {
+            // Its own transaction, like the voltage: a failed counter read must not stop it.
+            lapsReadOnLink = true;
+            queueLapReads();
+        }
     }
 
     private void addCounterReads(final TransactionBuilder builder) {
         if (!F91KeplerFirmware.has31(connectedFw)) {
             return;
         }
-        builder.run(() -> counterReadsLeft = F91KeplerConstants.COUNTERS);
+        builder.run(() -> {
+            endPendingReads();
+            counterReadsLeft = F91KeplerConstants.COUNTERS;
+        });
         for (int i = 0; i < F91KeplerConstants.COUNTERS; i++) {
             builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
                           F91KeplerProtocol.record(F91KeplerConstants.REC_COUNTER, i, new byte[0]));
@@ -708,6 +732,46 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
     }
 
+    private void queueLapReads() {
+        if (!F91KeplerFirmware.has31(connectedFw)) {
+            return;
+        }
+        final TransactionBuilder builder = createTransactionBuilder("read stopwatch laps");
+        builder.run(() -> {
+            endPendingReads();
+            lapReader = new F91KeplerLaps.Reader();
+            lapReadsLeft = F91KeplerLaps.SLOTS;
+        });
+        for (int i = 0; i < F91KeplerLaps.SLOTS; i++) {
+            builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
+                          F91KeplerProtocol.record(F91KeplerConstants.REC_LAP, i, new byte[0]));
+            builder.read(F91KeplerConstants.UUID_CHAR_RECORD);
+        }
+        builder.queue();
+    }
+
+    private void onLapRead(@Nullable final byte[] value) {
+        final F91KeplerLaps.Reader reader = lapReader;
+        if (reader == null) {
+            return;
+        }
+        reader.accept(value);
+        if (--lapReadsLeft > 0) {
+            return;
+        }
+        final List<F91KeplerLaps.Lap> laps = reader.result();
+        endPendingReads();
+        if (laps == null) {
+            LOG.warn("F91 stopwatch laps unreadable, keeping the last list");
+            return;
+        }
+        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                .putString(F91KeplerConstants.PREF_STOPWATCH_LAPS, F91KeplerLaps.store(laps))
+                .apply();
+        // The settings screen refreshes the list on a device update.
+        getDevice().sendDeviceUpdateIntent(getContext());
+    }
+
     private void onDiagnosticsRead(@Nullable final byte[] value) {
         final int mv = F91KeplerProtocol.restedMillivolts(value);
         // No value (failed read, older firmware, not measured): no voltage rather
@@ -723,6 +787,12 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 final TransactionBuilder builder = createTransactionBuilder("read counters");
                 addCounterReads(builder);
                 builder.queue();
+            }
+            return;
+        }
+        if (F91KeplerConstants.READ_LAPS.equals(config)) {
+            if (getDevice().isInitialized()) {
+                queueLapReads();
             }
             return;
         }
@@ -747,7 +817,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             onBondLinkUp();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             batteryPoll.stop();
-            counterReadsLeft = 0;
+            endPendingReads();
+            lapsReadOnLink = false;
             stuckHandler.removeCallbacksAndMessages(null);
             liveHandler.removeCallbacks(liveTick);
             // The queue is dropped without write callbacks, so nothing else would
@@ -885,6 +956,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 return true;
             }
         }
+        if (F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid()) && lapReadsLeft > 0) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                // As for a counter read: ours, and the last list stays.
+                LOG.warn("F91 stopwatch lap read failed with status {}", status);
+                endPendingReads();
+                return true;
+            }
+            // Every other record read ends this one before it starts, so the answer is
+            // ours; another type (the watch refused the select) spoils this read.
+            onLapRead(value);
+            return true;
+        }
         if (F91KeplerConstants.UUID_CHAR_IMAGE_CONTROL.equals(characteristic.getUuid())) {
             reconcileImage(status == BluetoothGatt.GATT_SUCCESS ? value : null);
             return true;
@@ -959,6 +1042,13 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             // As for a failed counter read: not the failure of a waiting alarm read.
             LOG.warn("F91 counter select failed with status {}", status);
             counterReadsLeft = 0;
+            return super.onCharacteristicWrite(gatt, characteristic, status);
+        }
+        if (status != BluetoothGatt.GATT_SUCCESS && characteristic != null
+                && F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid())
+                && lapReadsLeft > 0) {
+            LOG.warn("F91 stopwatch lap select failed with status {}", status);
+            endPendingReads();
             return super.onCharacteristicWrite(gatt, characteristic, status);
         }
         if (status != BluetoothGatt.GATT_SUCCESS && characteristic != null
@@ -1203,7 +1293,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 java.util.Arrays.fill(alarmSounds, null);
                 alarmSoundsGot = 0;
             }
-            counterReadsLeft = 0;
+            endPendingReads();
             alarmSoundInFlight = true;
         });
         for (int i = 0; i < F91KeplerConstants.ALARM_SLOTS_31; i++) {
@@ -1384,7 +1474,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
         final TransactionBuilder builder = createTransactionBuilder("read sound settings");
         builder.run(() -> {
-            counterReadsLeft = 0;
+            endPendingReads();
             soundInFlight = true;
         });
         builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
@@ -2213,7 +2303,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // Transactions run one at a time: a sound read still "on the air" here was
         // dropped without a callback (Android refused it locally). Its change waits.
         builder.run(() -> {
-            counterReadsLeft = 0;
+            endPendingReads();
             if (soundInFlight) {
                 endSoundRead();
                 onSoundCfgRead(null);

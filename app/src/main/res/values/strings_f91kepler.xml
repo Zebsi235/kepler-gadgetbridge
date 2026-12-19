@@ -68,6 +68,11 @@
     <string name="f91_control_not_connected">Connect the watch first.</string>
     <string name="f91_pref_summary_counter_value">%1$s, now at %2$d</string>
     <string name="f91_pref_summary_counter_unnamed">No name: the watch skips this counter</string>
+    <string name="f91_pref_header_stopwatch">Stopwatch</string>
+    <string name="f91_pref_title_stopwatch_laps">Stopwatch laps</string>
+    <string name="f91_pref_summary_stopwatch_lap">Lap %1$d: %2$s (total %3$s)</string>
+    <string name="f91_pref_summary_stopwatch_no_laps">No laps yet. While the stopwatch runs, the upper-left button takes a lap.</string>
+    <string name="f91_pref_summary_stopwatch_laps_unread">Not read yet</string>
     <string name="f91kepler_pair_press_title">The watch did not allow pairing</string>
     <string name="f91kepler_pair_press_text">%1$s already has a phone and pairs with a new one only after a button press. Open the Bluetooth screen on the watch and press the lower-left button once: the watch shows PAIR for 2 minutes. Then connect it again in Gadgetbridge.</string>
     <string name="f91kepler_pair_again_text_press">%1$s was reset or paired with another phone and lost its pairing with this one, so it cannot connect. Open the Bluetooth screen on the watch and press the lower-left button once (the watch shows PAIR for 2 minutes), then tap Pair again.</string>
