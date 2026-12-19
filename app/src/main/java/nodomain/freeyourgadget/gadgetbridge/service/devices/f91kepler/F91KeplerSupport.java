@@ -669,7 +669,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     /** As counterReadsLeft, for the stopwatch lap reads; the reader collects their answers. */
     private volatile int lapReadsLeft;
     private volatile F91KeplerLaps.Reader lapReader;
-    /** The laps are read once per link by the poll (they change only when the wearer takes one). */
+    /** A lap read succeeded on this link: the poll stops reading them (they change only when the wearer takes one). */
     private volatile boolean lapsReadOnLink;
 
     /**
@@ -697,7 +697,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         builder.queue();
         if (!lapsReadOnLink && F91KeplerFirmware.has31(connectedFw)) {
             // Its own transaction, like the voltage: a failed counter read must not stop it.
-            lapsReadOnLink = true;
+            // Until one read succeeds, every poll tries again.
             queueLapReads();
         }
     }
@@ -765,6 +765,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             LOG.warn("F91 stopwatch laps unreadable, keeping the last list");
             return;
         }
+        lapsReadOnLink = true;
         GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
                 .putString(F91KeplerConstants.PREF_STOPWATCH_LAPS, F91KeplerLaps.store(laps))
                 .apply();

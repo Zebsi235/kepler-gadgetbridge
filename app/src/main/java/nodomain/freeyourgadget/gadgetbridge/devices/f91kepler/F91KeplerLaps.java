@@ -28,7 +28,7 @@ import java.util.Locale;
  * running stopwatch session and offers them read-only as Record type LAP. Select
  * {@code [0x05][slot]}, then a read answers {@code [0x05][slot][lap no][total ms u32 LE]
  * [split ms u32 LE]}, slot 0 = the latest lap. A slot without a lap answers only
- * {@code [0x05][slot]}. The upper-left button takes a lap while the stopwatch runs;
+ * {@code [0x05][slot]}. The lower-left button takes a lap while the stopwatch runs;
  * resetting the stopwatch clears them.
  *
  * <p>The phone only shows them: the last read is kept in the device prefs as
@@ -103,7 +103,11 @@ public final class F91KeplerLaps {
             answered[slot] = true;
         }
 
-        /** The laps, latest first; null while a slot is missing or after a bad answer. */
+        /**
+         * The laps, latest first; null while a slot is missing, after a bad answer, or
+         * when the laps do not count down one by one (a lap was taken or the stopwatch
+         * reset during the read).
+         */
         @Nullable
         public List<Lap> result() {
             if (broken) {
@@ -114,9 +118,14 @@ public final class F91KeplerLaps {
                 if (!answered[i]) {
                     return null;
                 }
-                if (laps[i] != null) {
-                    out.add(laps[i]);
+                if (laps[i] == null) {
+                    continue;
                 }
+                if (out.size() != i
+                        || (i > 0 && laps[i].number != laps[i - 1].number - 1)) {
+                    return null;
+                }
+                out.add(laps[i]);
             }
             return Collections.unmodifiableList(out);
         }

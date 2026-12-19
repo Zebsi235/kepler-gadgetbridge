@@ -217,7 +217,7 @@
     <string name="f91_pref_header_stopwatch">Stoppuhr</string>
     <string name="f91_pref_title_stopwatch_laps">Stoppuhr-Runden</string>
     <string name="f91_pref_summary_stopwatch_lap">Runde %1$d: %2$s (gesamt %3$s)</string>
-    <string name="f91_pref_summary_stopwatch_no_laps">Noch keine Runden. Läuft die Stoppuhr, nimmt die Taste oben links eine Runde.</string>
+    <string name="f91_pref_summary_stopwatch_no_laps">Noch keine Runden. Läuft die Stoppuhr, nimmt die Taste unten links eine Runde.</string>
     <string name="f91_pref_summary_stopwatch_laps_unread">Noch nicht gelesen</string>
     <string name="f91kepler_pair_press_title">Die Uhr hat die Kopplung nicht erlaubt</string>
     <string name="f91kepler_pair_press_text">%1$s ist schon mit einem Telefon gekoppelt und koppelt ein neues nur nach einem Tastendruck. Öffne die Bluetooth-Ansicht der Uhr und drücke einmal die Taste unten links: Die Uhr zeigt 2 Minuten lang PAIR. Verbinde sie dann in Gadgetbridge erneut.</string>

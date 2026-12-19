@@ -87,6 +87,18 @@ public class F91KeplerLapsTest {
     }
 
     @Test
+    public void aTornReadIsUnreadable() {
+        // lap 8 taken between slot 0 and slot 1: slot 1 shows lap 7 again
+        final byte[] lap7again = LAP7.clone();
+        lap7again[1] = 1;
+        assertNull(readAll(LAP7, lap7again, b(5, 2), b(5, 3), b(5, 4), b(5, 5)));
+        // a lap after an empty slot
+        final byte[] lap6in2 = LAP6.clone();
+        lap6in2[1] = 2;
+        assertNull(readAll(LAP7, b(5, 1), lap6in2, b(5, 3), b(5, 4), b(5, 5)));
+    }
+
+    @Test
     public void formatsLikeTheWatchLapLine() {
         assertEquals("00:00.00", F91KeplerLaps.time(0));
         assertEquals("00:41.20", F91KeplerLaps.time(41_209));   // hundredths cut, not rounded
