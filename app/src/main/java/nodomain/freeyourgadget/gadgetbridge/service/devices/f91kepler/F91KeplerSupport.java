@@ -820,6 +820,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             batteryPoll.stop();
             endPendingReads();
             lapsReadOnLink = false;
+            // The stopwatch can be reset while away: "Not read yet" until the next read (as on iOS).
+            GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                    .remove(F91KeplerConstants.PREF_STOPWATCH_LAPS)
+                    .apply();
             stuckHandler.removeCallbacksAndMessages(null);
             liveHandler.removeCallbacks(liveTick);
             // The queue is dropped without write callbacks, so nothing else would
