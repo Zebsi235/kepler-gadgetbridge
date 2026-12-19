@@ -633,6 +633,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     @Override
     public void dispose() {
         liveDisposed = true;   // first: a late link-up must not set the refusal listener again
+        forgetLaps();   // a local disconnect need not report the link down
         clearRefusalListener();
         pressHintHandler.removeCallbacksAndMessages(null);
         batteryPoll.close();
@@ -702,7 +703,17 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
     }
 
-    private void addCounterReads(final TransactionBuilder builder) {
+    /** The stopwatch can be reset while away: "Not read yet" until the next read (as on iOS). */
+    private void forgetLaps() {
+        if (getDevice() == null) {
+            return;
+        }
+        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                .remove(F91KeplerConstants.PREF_STOPWATCH_LAPS)
+                .apply();
+    }
+
+        private void addCounterReads(final TransactionBuilder builder) {
         if (!F91KeplerFirmware.has31(connectedFw)) {
             return;
         }
@@ -820,10 +831,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             batteryPoll.stop();
             endPendingReads();
             lapsReadOnLink = false;
-            // The stopwatch can be reset while away: "Not read yet" until the next read (as on iOS).
-            GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
-                    .remove(F91KeplerConstants.PREF_STOPWATCH_LAPS)
-                    .apply();
+            forgetLaps();
             stuckHandler.removeCallbacksAndMessages(null);
             liveHandler.removeCallbacks(liveTick);
             // The queue is dropped without write callbacks, so nothing else would

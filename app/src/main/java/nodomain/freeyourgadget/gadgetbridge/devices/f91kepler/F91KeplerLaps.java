@@ -123,14 +123,23 @@ public final class F91KeplerLaps {
                 }
                 if (out.size() != i
                         || (i > 0 && laps[i].number != laps[i - 1].number - 1)
-                        // the count stops at 255: one lap read twice keeps its total
-                        || (i > 0 && laps[i].totalMs >= laps[i - 1].totalMs)) {
+                        || (i > 0 && !olderTotalFits(laps[i], laps[i - 1], laps[0].number))) {
                     return null;
                 }
                 out.add(laps[i]);
             }
             return Collections.unmodifiableList(out);
         }
+    }
+
+    /**
+     * An older lap's total is never larger. It is equal only when the watch's
+     * time stopped at its 32-bit end (about 50 days), or when the count stopped
+     * at 255 and one lap was read twice (a lap taken during the read): equal
+     * totals are refused only then.
+     */
+    private static boolean olderTotalFits(final Lap older, final Lap newer, final int latestNumber) {
+        return older.totalMs < newer.totalMs || (older.totalMs == newer.totalMs && latestNumber < 255);
     }
 
     private static long u32(final byte[] b, final int at) {

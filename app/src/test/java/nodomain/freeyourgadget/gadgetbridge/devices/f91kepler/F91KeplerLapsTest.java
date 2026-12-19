@@ -107,6 +107,25 @@ public class F91KeplerLapsTest {
     }
 
     @Test
+    public void lapsAtTheWatchsTimeLimitAreRead() {
+        // after about 50 days the watch's time stays at 0xFFFFFFFF ms: equal totals are real laps
+        final byte[] end9 = b(5, 0, 9, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0);
+        final byte[] end8 = b(5, 1, 8, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0);
+        final List<F91KeplerLaps.Lap> laps = readAll(end9, end8, b(5, 2), b(5, 3), b(5, 4), b(5, 5));
+        assertEquals(2, laps.size());
+        assertEquals(9, laps.get(0).number);
+        assertEquals(8, laps.get(1).number);
+        // an older lap with a larger total is a torn read
+        final byte[] newer = LAP6.clone();   // total 261 126
+        newer[1] = 0;
+        newer[2] = 7;
+        final byte[] older = LAP7.clone();   // total 302 335
+        older[1] = 1;
+        older[2] = 6;
+        assertNull(readAll(newer, older, b(5, 2), b(5, 3), b(5, 4), b(5, 5)));
+    }
+
+    @Test
     public void formatsLikeTheWatchLapLine() {
         assertEquals("00:00.00", F91KeplerLaps.time(0));
         assertEquals("00:41.20", F91KeplerLaps.time(41_209));   // hundredths cut, not rounded
