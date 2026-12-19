@@ -96,6 +96,14 @@ public class F91KeplerLapsTest {
         final byte[] lap6in2 = LAP6.clone();
         lap6in2[1] = 2;
         assertNull(readAll(LAP7, b(5, 1), lap6in2, b(5, 3), b(5, 4), b(5, 5)));
+        // past 255 the count stops: a lap taken between slot 0 and slot 1 shows
+        // the lap read in slot 0 again as 254, with the same total
+        final byte[] at255 = LAP7.clone();
+        at255[2] = (byte) 255;
+        final byte[] again254 = LAP7.clone();
+        again254[1] = 1;
+        again254[2] = (byte) 254;
+        assertNull(readAll(at255, again254, b(5, 2), b(5, 3), b(5, 4), b(5, 5)));
     }
 
     @Test

@@ -122,7 +122,9 @@ public final class F91KeplerLaps {
                     continue;
                 }
                 if (out.size() != i
-                        || (i > 0 && laps[i].number != laps[i - 1].number - 1)) {
+                        || (i > 0 && laps[i].number != laps[i - 1].number - 1)
+                        // the count stops at 255: one lap read twice keeps its total
+                        || (i > 0 && laps[i].totalMs >= laps[i - 1].totalMs)) {
                     return null;
                 }
                 out.add(laps[i]);
