@@ -708,9 +708,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (getDevice() == null) {
             return;
         }
-        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
-                .remove(F91KeplerConstants.PREF_STOPWATCH_LAPS)
-                .apply();
+        synchronized (lapsPrefLock) {
+            GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                    .remove(F91KeplerConstants.PREF_STOPWATCH_LAPS)
+                    .apply();
+        }
     }
 
         private void addCounterReads(final TransactionBuilder builder) {
@@ -776,10 +778,15 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             LOG.warn("F91 stopwatch laps unreadable, keeping the last list");
             return;
         }
-        lapsReadOnLink = true;
-        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
-                .putString(F91KeplerConstants.PREF_STOPWATCH_LAPS, F91KeplerLaps.store(laps))
-                .apply();
+        synchronized (lapsPrefLock) {
+            if (liveDisposed) {
+                return;   // dispose() forgot the list; a read finishing after it must not bring it back
+            }
+            lapsReadOnLink = true;
+            GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
+                    .putString(F91KeplerConstants.PREF_STOPWATCH_LAPS, F91KeplerLaps.store(laps))
+                    .apply();
+        }
         // The settings screen refreshes the list on a device update.
         getDevice().sendDeviceUpdateIntent(getContext());
     }
@@ -2671,6 +2678,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private final ExecutorService liveExecutor = Executors.newSingleThreadExecutor();
     private final Runnable liveTick = () -> refreshLive(false, false);
     private volatile boolean liveDisposed;
+    /** Storing a read list and forgetting it on dispose never interleave. */
+    private final Object lapsPrefLock = new Object();
 
     /**
      * Draw the chosen live picture and send it like an uploaded photo. On
