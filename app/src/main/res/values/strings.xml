@@ -6856,4 +6856,5 @@
     <string name="vendor_data_import_garmin_step_5">Select the zip file.</string>
     <string name="vendor_data_import_garmin_unknown_product">Garmin product %1$d</string>
     <string name="appmanager_everything_up_to_date_message">Everything is up to date</string>
+    <string name="f91_voice">Voice</string>
 </resources>

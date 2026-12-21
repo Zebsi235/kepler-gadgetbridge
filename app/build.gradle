@@ -232,6 +232,9 @@ android {
     }
 
     sourceSets {
+        if (project.hasProperty("voiceRc")) {
+            mainlineDebug.res.srcDir "src/voiceRc/res"
+        }
         main {
             java.srcDirs += "build/generated/sources/gbdao"
             java.srcDirs += "build/generated/sources/fit"
@@ -250,6 +253,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (project.hasProperty("voiceRc")) {
+                applicationIdSuffix ".voice"
+                versionNameSuffix "-voice-rc" + project.property("voiceRc")
+            }
+        }
         //debug {
         //    minifyEnabled true
         //    proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
@@ -362,6 +371,8 @@ androidComponents {
 }
 
 dependencies {
+    implementation "com.alphacephei:vosk-android:0.3.75@aar"
+    implementation "net.java.dev.jna:jna:5.18.1@aar"
     coreLibraryDesugaring libs.desugar.jdk.libs
 
     implementation libs.androidx.constraintlayout

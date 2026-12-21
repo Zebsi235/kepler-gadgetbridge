@@ -48,6 +48,8 @@ import java.util.regex.Pattern;
  * such setting with its version and reveals it live when the version arrives.
  */
 public final class F91KeplerFirmware {
+    public static final int[] MIN_VOICE = {4, 1, 0};
+
     private F91KeplerFirmware() {
     }
 

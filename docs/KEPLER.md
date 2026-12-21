@@ -68,3 +68,7 @@ the built APK. A line still marked `[PENDING ...]` stops the publish.
   every push and PR.
 - Release build, signing and the per-release checks:
   [KEPLER_RELEASE_BUILD.md](KEPLER_RELEASE_BUILD.md).
+
+## Voice
+
+[Watch pairing, offline speech, Trial, phone actions and private interpreter setup](KEPLER_VOICE.md)
