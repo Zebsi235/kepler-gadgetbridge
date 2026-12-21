@@ -82,4 +82,4 @@ app/.cxx/
 __pycache__/
 
 # Kotlin LSP
-kls_database.db
+kls_database.db/app/src/main/assets/kepler/vosk-model-*/

@@ -1,0 +1,31 @@
+name: Kepler Voice debug
+on:
+  push:
+    branches: [feat/37-voice-button]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Verify and package offline speech
+        run: tools/voice-models.sh
+      - name: Build debug and run Kepler tests
+        run: |
+          ./gradlew -PvoiceRc=${{ github.run_number }} :app:assembleMainlineDebug :app:testMainlineDebugUnitTest --tests '*f91kepler*'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-rc${{ github.run_number }}
+          path: |
+            app/build/outputs/apk/mainline/debug/*.apk
+            app/build/test-results/testMainlineDebugUnitTest/*.xml

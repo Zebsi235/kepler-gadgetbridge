@@ -71,4 +71,18 @@ public class VoiceStreamTest {
         s.audio(f,11);
         assertThrows(IllegalArgumentException.class, s::complete);
     }
+
+    @Test public void firmwareRecording() throws Exception {
+        try (var lines = new java.io.BufferedReader(new java.io.InputStreamReader(
+                getClass().getResourceAsStream("/kepler/voice-v1.hex")))) {
+            var hex = java.util.HexFormat.of();
+            VoiceStream s = new VoiceStream(arm(hex.parseHex(lines.readLine())));
+            s.event(hex.parseHex(lines.readLine()),0);
+            for (int i = 0; i < 150; i++) s.audio(hex.parseHex(lines.readLine()),20L * i);
+            s.event(hex.parseHex(lines.readLine()),3000);
+            assertTrue(s.complete());
+            assertEquals(48000, s.total);
+            assertNull(lines.readLine());
+        }
+    }
 }
