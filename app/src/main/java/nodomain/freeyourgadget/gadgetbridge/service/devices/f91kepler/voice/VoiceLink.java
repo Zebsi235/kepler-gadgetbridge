@@ -242,7 +242,8 @@ public final class VoiceLink implements AutoCloseable {
             if (generation != cancelGeneration.get()) { cancel(1); return; }
             settings = store.snapshot();
             if (!valid()) { cancel(1); return; }
-            speech.start(settings.german);
+            speech.start(settings.german,vocabulary(settings.german,lockedAtArm,"Offline".equals(settings.route),
+                    settings.allowed,settings.phrases()));
             fast = true;
             transaction().requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                     .write(COMMAND,command(id,1,settings.trial ? 0 : 1)).queue();

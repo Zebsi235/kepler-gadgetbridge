@@ -3,7 +3,7 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -54,7 +54,7 @@ final class VoicePolicy {
     private static final Pattern RESERVED = Pattern.compile(
             "(?iu)\\b(say|saying|send|text|sms|message|tell|call|dial|quote|ignore|schreib|sende|ruf)\\b");
     private static final Pattern TIMER = Pattern.compile("^(?:set (?:a )?timer (?:for )?|timer )(.+) (seconds?|minutes?)$");
-    private static final Map<String, Action> EN = new HashMap<>(), DE = new HashMap<>();
+    private static final Map<String, Action> EN = new LinkedHashMap<>(), DE = new LinkedHashMap<>();
 
     static {
         add(EN, Action.RING, "where is my phone", "ring my phone", "find my phone");
@@ -79,6 +79,19 @@ final class VoicePolicy {
 
     private static void add(Map<String, Action> map, Action a, String... words) {
         for (String phrase : words) map.put(phrase, a);
+    }
+
+    /** Restrict decoding only where free text cannot be used. Keep explicit
+     * negatives and the unknown token so noise is never forced into a command. */
+    static List<String> vocabulary(boolean german, boolean locked, boolean offline,
+                                   EnumSet<Action> allowed, Map<String, Action> custom) {
+        if (german || !custom.isEmpty() || (!locked && (!offline || allowed.stream().anyMatch(a -> !a.basic()))))
+            return List.of();
+        List<String> grammar = new ArrayList<>();
+        EN.forEach((phrase,action) -> { if (action.basic()) grammar.add(phrase); });
+        grammar.addAll(List.of("do not", "don't", "never", "no", "cancel", "send a message",
+                "text", "tell", "call", "stop", "[unk]"));
+        return grammar;
     }
 
     static String key(String text) {
@@ -112,7 +125,7 @@ final class VoicePolicy {
     static List<Plan> match(String raw, double confidence, boolean german, Map<String, Action> custom,
                             Map<String, String> contacts) {
         String k = key(raw);
-        if (!(confidence >= .85 && confidence <= 1) || k.isEmpty() || raw.length() > 400
+        if (!(confidence >= .85 && confidence <= 1) || k.contains("[unk]") || k.isEmpty() || raw.length() > 400
                 || raw.matches("(?s).*[“”\"«»\\p{Cntrl}].*") || NEGATIVE.matcher(k).find())
             throw new Blocked("Unclear or cancelled");
         Action a = (german ? DE : EN).get(k);

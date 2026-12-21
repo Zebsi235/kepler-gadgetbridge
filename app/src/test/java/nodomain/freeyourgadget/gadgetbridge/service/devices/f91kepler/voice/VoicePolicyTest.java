@@ -66,4 +66,17 @@ public class VoicePolicyTest implements VoicePolicy.Executor {
         assertThrows(Blocked.class, () -> validateAlias("Play music!",false));
         assertNull(parse("how high is mount everest"));
     }
+
+    @Test public void restrictOnlyBuiltInCommands() {
+        var basic = EnumSet.range(Action.RING,Action.BATTERY);
+        var grammar = vocabulary(false,false,true,basic,Map.of());
+        assertTrue(grammar.containsAll(List.of("find my phone","play music","phone battery","do not","[unk]")));
+        assertFalse(grammar.contains("flashlight on"));
+        assertTrue(vocabulary(false,false,true,allowed,Map.of()).isEmpty());
+        assertTrue(vocabulary(false,false,false,basic,Map.of()).isEmpty());
+        assertTrue(vocabulary(false,true,false,allowed,Map.of("locate",Action.RING)).isEmpty());
+        assertEquals(grammar,vocabulary(false,true,false,allowed,Map.of()));
+        assertTrue(vocabulary(true,true,true,basic,Map.of()).isEmpty());
+        assertThrows(Blocked.class, () -> parse("[unk] play music"));
+    }
 }
