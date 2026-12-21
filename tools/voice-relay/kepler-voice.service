@@ -1,0 +1,22 @@
+[Unit]
+Description=Kepler personal voice interpreter
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/kepler/voice.env
+ExecStart=/usr/bin/python3 %h/.local/lib/kepler-voice/relay.py serve --address ${VOICE_ADDRESS}
+WorkingDirectory=%h/.local/state/kepler-voice
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+LimitCORE=0
+TasksMax=120
+MemoryMax=768M
+Restart=on-failure
+RestartSec=15
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=default.target
