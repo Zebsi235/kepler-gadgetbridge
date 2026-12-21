@@ -73,6 +73,7 @@ final class VoiceProvider {
             throw new Blocked("Invalid response");
         String action = result.getString("action","");
         String answer = result.getString("answer","");
+        if ("UNKNOWN".equals(action) && answer.isEmpty()) throw new Blocked("Not understood");
         if (!allowed.contains(action) || answer.length() > 240 || answer.matches("(?s).*\\p{Cntrl}.*")
                 || ("ANSWER".equals(action) == answer.isBlank())) throw new Blocked("No safe match");
         return List.of(new Plan(Action.valueOf(action),answer,""));

@@ -13,7 +13,11 @@ public final class Setup extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(24 * getResources().getDisplayMetrics().density);
-        page.setPadding(pad,pad * 2,pad,pad);
+        page.setOnApplyWindowInsetsListener((view,insets) -> {
+            view.setPadding(pad + insets.getSystemWindowInsetLeft(),pad + insets.getSystemWindowInsetTop(),
+                    pad + insets.getSystemWindowInsetRight(),pad + insets.getSystemWindowInsetBottom());
+            return insets;
+        });
         TextView header = new TextView(this);
         header.setTextSize(25);
         header.setText("Pair your computer");

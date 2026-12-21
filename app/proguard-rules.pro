@@ -104,3 +104,4 @@
 -keep class com.sun.jna.** { *; }
 -dontwarn java.awt.**
 -dontwarn javax.swing.**
+-keep enum nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoicePolicy$Action { *; }

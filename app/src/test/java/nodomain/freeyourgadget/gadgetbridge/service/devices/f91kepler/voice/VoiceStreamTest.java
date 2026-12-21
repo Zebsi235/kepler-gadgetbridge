@@ -35,6 +35,17 @@ public class VoiceStreamTest {
         assertThrows(IllegalArgumentException.class, () -> command(42,3,1));
     }
 
+    @Test public void cancelIsBoundToOneSession() {
+        byte[] c = {1,CANCEL,42,0,0,0,1};
+        assertTrue(isCancel(c,42));
+        assertFalse(isCancel(c,43));
+        c[6] = 8;
+        assertFalse(isCancel(c,42));
+        c[0] = 2;
+        c[6] = 1;
+        assertFalse(isCancel(c,42));
+    }
+
     @Test public void lowNibbleFirst() {
         byte[] f = frame(0, 4);
         f[12] = 0x17;

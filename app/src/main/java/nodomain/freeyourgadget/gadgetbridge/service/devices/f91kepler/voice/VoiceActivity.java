@@ -39,7 +39,7 @@ public final class VoiceActivity extends Activity {
         device = getIntent().getParcelableExtra(GBDevice.EXTRA_DEVICE);
         if (device == null) { finish(); return; }
         store = VoiceStore.get(device.getAddress());
-        if (!store.supported) { finish(); return; }
+        if (!store.visible(false)) { finish(); return; }
         store.listeners.add(update);
         render();
     }
@@ -51,7 +51,7 @@ public final class VoiceActivity extends Activity {
     @Override protected void onDestroy() {
         if (store != null) {
             store.listeners.remove(update);
-            store.clearTemporary();
+            if (isFinishing()) store.clearTemporary();
         }
         super.onDestroy();
     }
@@ -104,9 +104,23 @@ public final class VoiceActivity extends Activity {
         if (isFinishing() || isDestroyed()) return;
         VoiceStore.State s;
         try { s = store.snapshot(); }
-        catch (Blocked e) { message(e.getMessage()); finish(); return; }
+        catch (Blocked e) {
+            new AlertDialog.Builder(this).setTitle("Private storage unavailable")
+                    .setMessage("Reset Voice on this phone? This clears conversations, contacts and settings.")
+                    .setNegativeButton("Cancel",(d,i) -> finish()).setOnCancelListener(d -> finish())
+                    .setPositiveButton("Reset Voice",(d,i) -> {
+                        VoiceStore.forget(device.getAddress());
+                        send("disable");
+                        finish();
+                    }).show();
+            return;
+        }
         LinearLayout page = column();
-        page.setPadding(0,0,0,0);
+        page.setOnApplyWindowInsetsListener((view,insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+            return insets;
+        });
         page.setBackgroundColor(PAPER);
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -129,7 +143,8 @@ public final class VoiceActivity extends Activity {
         page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         body.addView(text(store.status,14,MUTED));
         if (settings) preferences(s); else conversation(s);
-        int y = settings && previous != null ? previous.getScrollY() : 0;
+        int y = settings && previousSettings && previous != null ? previous.getScrollY() : 0;
+        previousSettings = settings;
         previous = scroll;
         setContentView(page);
         scroll.post(() -> {
@@ -138,12 +153,13 @@ public final class VoiceActivity extends Activity {
         });
     }
 
+    private boolean previousSettings;
     private ScrollView previous;
 
     private void conversation(VoiceStore.State s) {
         if (s.history.isEmpty()) {
             label("From the watch clock");
-            body.addView(text("Press the right button for two seconds. Let go, wait for REC and speak. Press again to stop.",19,INK));
+            body.addView(text("Press the right button for two seconds. Let go, wait for REC and speak. Pause briefly after your last word, then press again to stop.",19,INK));
             body.addView(text("Try “Where is my phone?” or “Play music”. Your words and the result appear here.",16,MUTED));
             action("Voice settings   ›",() -> { settings = true; render(); });
         }
@@ -186,18 +202,22 @@ public final class VoiceActivity extends Activity {
     private void preferences(VoiceStore.State s) {
         toggle("Voice button",s.enabled,on -> {
             if (!on) store.configure(c -> { c.enabled = false; c.trial = true; });
-            send(on ? "enable" : "disable");
+            if (store.supported) send(on ? "enable" : "disable");
+            else message(on ? "Connect the watch to enable Voice" : "Voice will turn off on the watch when it reconnects");
             render();
         });
         body.addView(text("Open Voice pairing in watch Settings before enabling. Compare the numbers during pairing. For an older pairing, forget the watch and pair again.",14,MUTED));
-        if (s.enabled) toggle("Trial mode",s.trial,on -> store.configure(c -> c.trial = on));
+        if (s.enabled) toggle("Trial mode",s.trial,on -> {
+            if (!on && !store.supported) { message("Connect the watch to turn Trial off"); render(); }
+            else store.configure(c -> c.trial = on);
+        });
         body.addView(text(s.trial ? "Shows what would happen. No phone action runs." :
                 "Allowed actions run immediately. A misheard message can be sent.",14,GOLD));
         label("Interpretation");
         action("Speech on this phone  ·  " + (s.german ? "German" : "English"),() ->
                 choose("Language",List.of("English","German"),lang -> {
                     store.configure(c -> c.german = lang.equals("German"));
-                    send("language");
+                    if (store.supported) send("language");
                 }));
         action("After saved phrases  ·  " + s.route,() -> choose("Interpretation",VoiceProvider.routes(this),route -> {
             if ("Offline".equals(route)) store.configure(c -> c.route = route);

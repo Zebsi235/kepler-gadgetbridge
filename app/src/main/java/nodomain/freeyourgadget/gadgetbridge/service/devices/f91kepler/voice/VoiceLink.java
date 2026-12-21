@@ -40,7 +40,7 @@ public final class VoiceLink implements AutoCloseable {
     private boolean enrolling, fast, received, lockedAtArm;
     private final AtomicInteger cancelGeneration = new AtomicInteger();
     private ScheduledFuture<?> watchdog;
-    private VoiceStream stream;
+    private volatile VoiceStream stream;
     private VoiceStore.State settings;
     private long revision, deadline;
 
@@ -85,33 +85,60 @@ public final class VoiceLink implements AutoCloseable {
         post(() -> {
             if (CAPS.equals(uuid)) {
                 if (!success || !supported(data,mtu) || !bonded()) return;
-                if (store.snapshot().enabled) transaction().read(OWNER).queue();
-                else {
-                    showVoice();
-                    status("Open Voice pairing in watch Settings, then enable here");
-                }
+                // Reading the L4 characteristic on an ordinary legacy connection
+                // would trigger pairing without opt-in. Only reconcile known pairs.
+                showVoice();
+                if (store.snapshot().enabled || store.needsRevoke()) transaction().read(OWNER).queue();
+                else status("Open Voice pairing in watch Settings, then enable here");
             } else if (OWNER.equals(uuid)) {
-                owner = success && bonded() && Arrays.equals(data,new byte[]{1,1});
-                if (!owner || !(enrolling || store.snapshot().enabled)) {
+                if (!success || !bonded() || data == null || data.length != 2 || data[0] != 1
+                        || data[1] < 0 || data[1] > 2) {
+                    owner = enrolling = false;
+                    status("Secure pairing unavailable · reconnect");
+                    return;
+                }
+                if (data[1] == 2) {
+                    owner = false;
+                    status("Complete the pairing on your watch");
+                    if (enrolling) worker.schedule(() -> {
+                        if (enrolling && bonded()) transaction().read(OWNER).queue();
+                    },1,TimeUnit.SECONDS);
+                    return;
+                }
+                if (data[1] == 0) {
                     owner = enrolling = false;
                     if (store.snapshot().enabled) {
                         VoiceStore.forget(address);
                         showVoice();
                     }
-                    status("Compare pairing numbers and try again");
+                    store.revoked();
+                    status("Open Voice pairing in watch Settings, then enable here");
+                    return;
+                }
+                if (!enrolling && !store.snapshot().enabled) {
+                    revoke();
                     return;
                 }
                 if (enrolling) store.configure(s -> { s.enabled = true; s.trial = true; });
+                owner = true;
                 enrolling = false;
-                showVoice();
+                store.revoked();
                 prepare();
             }
         });
     }
 
+    private void revoke() {
+        enrolling = owner = false;
+        speech.close();
+        transaction().notify(AUDIO,false).notify(EVENT,false).queue();
+        transaction().write(OWNER,(byte)1,(byte)0).run(store::revoked).queue();
+        status("Off");
+    }
+
     private void showVoice() {
         if (closed) return;
-        store.supported = true;
+        store.markSupported();
         support.getDevice().sendDeviceUpdateIntent(context);
     }
 
@@ -141,11 +168,7 @@ public final class VoiceLink implements AutoCloseable {
                     if (enrolling) { enrolling = false; status("Pairing timed out"); }
                 },30,TimeUnit.SECONDS);
             } else if ("f91_voice_disable".equals(operation)) {
-                enrolling = owner = false;
-                speech.close();
-                transaction().notify(AUDIO,false).notify(EVENT,false).queue();
-                transaction().write(OWNER,(byte)1,(byte)0).queue();
-                status("Off");
+                revoke();
             } else if (owner && store.snapshot().enabled) prepare();
         });
     }
@@ -161,7 +184,14 @@ public final class VoiceLink implements AutoCloseable {
     }
 
     public void packet(UUID uuid, byte[] bytes) {
-        if (closed || !owner) return;
+        if (closed) return;
+        if (!owner) {
+            if (EVENT.equals(uuid) && bytes != null && bytes.length == 7 && bytes[1] == ARM) {
+                byte[] arm = bytes.clone();
+                post(() -> { if (bonded()) transaction().write(COMMAND,command(arm(arm),2,1)).queue(); });
+            }
+            return;
+        }
         if (bytes == null || bytes.length > 172 || queued.get() >= 32) {
             interrupt();
             return;
@@ -169,6 +199,8 @@ public final class VoiceLink implements AutoCloseable {
         final long policy = store.revision;
         final boolean locked = EVENT.equals(uuid) && bytes.length > 1 && bytes[1] == ARM && VoiceActions.isLocked(context);
         if (EVENT.equals(uuid) && bytes.length > 1 && bytes[1] == CANCEL) {
+            VoiceStream current = stream;
+            if (current != null && !isCancel(bytes,current.id)) return;
             cancelGeneration.incrementAndGet();
             cancelled = true;
         }
@@ -218,10 +250,13 @@ public final class VoiceLink implements AutoCloseable {
             return;
         }
         if (stream == null) return;
+        if (EVENT.equals(uuid) && data.length > 1 && data[1] == CANCEL) {
+            if (isCancel(data,stream.id)) cancel(0);
+            return;
+        }
         if (!valid() || received) { cancel(1); return; }
         if (EVENT.equals(uuid) && data.length > 1 && data[1] == END) lockedAtArm |= VoiceActions.isLocked(context);
         if (EVENT.equals(uuid)) {
-            if (data.length == 7 && data[1] == CANCEL) { cancel(0); return; }
             stream.event(data,arrival);
             deadline = stream.drainUntil == 0 ? arrival + 8500 : stream.drainUntil;
             timeout();
@@ -253,7 +288,7 @@ public final class VoiceLink implements AutoCloseable {
         VoiceStore.Entry entry = new VoiceStore.Entry(settings);
         VoiceActions executor = new VoiceActions(context,address,settings,entry,this::valid,controls,lockedAtArm);
         Outcome outcome;
-        boolean staged = false;
+        boolean staged = false, battery = false;
         try {
             VoiceSpeech.Final transcript = speech.finish(stream.total,stream.limit);
             entry.speech = transcript.words();
@@ -266,6 +301,7 @@ public final class VoiceLink implements AutoCloseable {
             }
             if (plans == null) throw new Blocked("No phrase");
             entry.understood = describe(plans);
+            battery = plans.size() == 1 && plans.get(0).action() == Action.BATTERY;
             if (!settings.trial) {
                 synchronized (store) {
                     if (!valid()) throw new Blocked("Cancelled");
@@ -291,12 +327,13 @@ public final class VoiceLink implements AutoCloseable {
             String preview = switch (outcome.status()) {
                 case 4 -> "Trial";
                 case 1 -> "Requested";
-                case 0 -> executor.locked() ? "Done" : outcome.message();
+                case 0 -> !battery && executor.locked() ? "Done" : outcome.message();
                 case 3 -> "Unknown";
                 case 5 -> "Blocked";
                 default -> "Try again";
             };
-            if (preview.length() > 24) preview = preview.substring(0,preview.offsetByCodePoints(0,12));
+            if (preview.codePointCount(0,preview.length()) > 24)
+                preview = preview.substring(0,preview.offsetByCodePoints(0,21)) + "...";
             transaction().write(COMMAND,result(stream.id,outcome.status(),preview)).queue();
         }
         cancel(0);
@@ -310,6 +347,11 @@ public final class VoiceLink implements AutoCloseable {
     private void cancel(int reason) {
         if (watchdog != null) watchdog.cancel(false);
         try {
+            if (stream != null && settings != null && !closed && !received && reason != 0 && revision == store.revision) {
+                VoiceStore.Entry error = new VoiceStore.Entry(settings);
+                error.result = reason == 6 ? "Recording timed out" : reason == 7 ? "Incomplete recording" : "Recording cancelled";
+                store.append(error);
+            }
             if (stream != null && !closed && reason != 0)
                 transaction().write(COMMAND,command(stream.id,2,reason)).queue();
             balance();

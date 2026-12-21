@@ -105,7 +105,18 @@ final class VoiceActions implements VoicePolicy.Executor {
     @Override public Outcome perform(Plan p) {
         switch (p.action()) {
             case RING, STOP, PLAY, PAUSE, NEXT -> {
-                controls.accept(p.action());
+                java.util.concurrent.FutureTask<Boolean> command = new java.util.concurrent.FutureTask<>(() -> {
+                    if (!valid()) return false;
+                    controls.accept(p.action());
+                    return true;
+                });
+                handler.post(command);
+                try {
+                    if (!command.get(1500,java.util.concurrent.TimeUnit.MILLISECONDS)) throw new Blocked("Cancelled");
+                } catch (java.util.concurrent.ExecutionException | InterruptedException | java.util.concurrent.TimeoutException e) {
+                    command.cancel(false);
+                    return new Outcome(3,"Outcome unknown");
+                }
                 return new Outcome(1,"Requested");
             }
             case ANSWER -> { return new Outcome(0,p.argument()); }

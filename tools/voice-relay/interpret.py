@@ -55,7 +55,7 @@ def schema_for(actions):
 def checked(req, proposal):
     require(set(proposal) == {"action", "answer"})
     action, answer = proposal["action"], proposal["answer"]
-    require(action in req["allowed"] and isinstance(answer, str) and len(answer) <= 240)
+    require((action == "UNKNOWN" or action in req["allowed"]) and isinstance(answer, str) and len(answer) <= 240)
     require((action == "ANSWER" and answer.strip() and answer.isprintable()) or
             (action != "ANSWER" and answer == ""))
     return {"id": req["id"], "action": action, "answer": answer}

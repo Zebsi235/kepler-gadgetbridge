@@ -127,7 +127,17 @@ public final class VoiceStore {
         changed();
     }
 
-    public boolean supported() { return supported; }
+    public boolean visible(boolean connected) {
+        return supported || (!connected && prefs.getBoolean("f91_voice_known",false));
+    }
+
+    boolean needsRevoke() { return prefs.getBoolean("f91_voice_revoke",false); }
+    void revoked() { prefs.edit().remove("f91_voice_revoke").apply(); }
+
+    void markSupported() {
+        supported = true;
+        prefs.edit().putBoolean("f91_voice_known",true).apply();
+    }
     void changed() { listeners.forEach(Runnable::run); }
 
     synchronized State snapshot() {
@@ -151,6 +161,7 @@ public final class VoiceStore {
         }
         next.history.removeIf(e -> expired(next,e));
         revision++;
+        if (data().enabled && !next.enabled) prefs.edit().putBoolean("f91_voice_revoke",true).apply();
         state = next;
         save();
     }
@@ -219,7 +230,7 @@ public final class VoiceStore {
             store.supported = false;
             store.temporary.clear();
             store.state = new State();
-            store.prefs.edit().remove(KEY).commit();
+            store.prefs.edit().remove(KEY).remove("f91_voice_known").remove("f91_voice_revoke").commit();
             try {
                 KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
                 ks.load(null);

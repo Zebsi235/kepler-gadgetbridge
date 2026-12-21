@@ -571,8 +571,8 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
             final Preference pref = handler.findPreference(key);
             if (pref != null) {
                 if ("f91_voice".equals(key)) {
-                    pref.setVisible(isVisible(key, fw) && device != null && device.isInitialized()
-                            && nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStore.get(device.getAddress()).supported());
+                    pref.setVisible(isVisible(key, fw) && device != null
+                            && nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStore.get(device.getAddress()).visible(device.isInitialized()));
                     pref.setOnPreferenceClickListener(p -> {
                         Intent intent = new Intent(handler.getContext(), nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceActivity.class);
                         intent.putExtra(GBDevice.EXTRA_DEVICE, device);

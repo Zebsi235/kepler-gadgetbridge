@@ -36,6 +36,11 @@ public final class VoiceStream {
         return session;
     }
 
+    static boolean isCancel(byte[] data, int session) {
+        return session != 0 && data.length == 7 && data[0] == 1 && data[1] == CANCEL
+                && read(data).getInt(2) == session && data[6] >= 1 && data[6] <= 7;
+    }
+
     static byte[] command(int id, int opcode, int value) {
         require(id != 0 && (opcode == 1 && value >= 0 && value <= 1
                 || opcode == 2 && value >= 1 && value <= 7
