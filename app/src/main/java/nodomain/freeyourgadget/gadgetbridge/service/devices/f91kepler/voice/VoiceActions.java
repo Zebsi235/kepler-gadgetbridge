@@ -31,22 +31,25 @@ final class VoiceActions implements VoicePolicy.Executor {
     private final VoiceStore.Entry entry;
     private final BooleanSupplier active;
     private final Consumer<Action> controls;
+    private final boolean lockedAtArm;
     private String camera;
     private SmsManager sms;
     private ArrayList<String> parts;
 
     VoiceActions(Context c, String address, VoiceStore.State settings, VoiceStore.Entry entry,
-                 BooleanSupplier active, Consumer<Action> controls) {
+                 BooleanSupplier active, Consumer<Action> controls, boolean lockedAtArm) {
         this.context = c;
         this.address = address;
         this.settings = settings;
         this.entry = entry;
         this.active = active;
         this.controls = controls;
+        this.lockedAtArm = lockedAtArm;
     }
 
     @Override public boolean valid() { return active.getAsBoolean(); }
-    @Override public boolean locked() {
+    @Override public boolean locked() { return lockedAtArm || isLocked(context); }
+    static boolean isLocked(Context context) {
         KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
         return keyguard == null || keyguard.isDeviceLocked() || keyguard.isKeyguardLocked();
     }

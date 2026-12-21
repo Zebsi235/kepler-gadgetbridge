@@ -37,7 +37,8 @@ public final class VoiceLink implements AutoCloseable {
     private final Consumer<Action> controls;
     private final BluetoothDevice peer;
     private volatile boolean closed, owner, cancelled;
-    private boolean enrolling, fast, received;
+    private boolean enrolling, fast, received, lockedAtArm;
+    private final AtomicInteger cancelGeneration = new AtomicInteger();
     private ScheduledFuture<?> watchdog;
     private VoiceStream stream;
     private VoiceStore.State settings;
@@ -84,23 +85,34 @@ public final class VoiceLink implements AutoCloseable {
         post(() -> {
             if (CAPS.equals(uuid)) {
                 if (!success || !supported(data,mtu) || !bonded()) return;
-                store.supported = true;
-                support.getDevice().sendDeviceUpdateIntent(context);
                 if (store.snapshot().enabled) transaction().read(OWNER).queue();
-                else status("Open Voice pairing in watch Settings, then enable here");
+                else {
+                    showVoice();
+                    status("Open Voice pairing in watch Settings, then enable here");
+                }
             } else if (OWNER.equals(uuid)) {
                 owner = success && bonded() && Arrays.equals(data,new byte[]{1,1});
                 if (!owner || !(enrolling || store.snapshot().enabled)) {
                     owner = enrolling = false;
-                    store.configure(s -> { s.enabled = false; s.trial = true; });
+                    if (store.snapshot().enabled) {
+                        VoiceStore.forget(address);
+                        showVoice();
+                    }
                     status("Compare pairing numbers and try again");
                     return;
                 }
                 if (enrolling) store.configure(s -> { s.enabled = true; s.trial = true; });
                 enrolling = false;
+                showVoice();
                 prepare();
             }
         });
+    }
+
+    private void showVoice() {
+        if (closed) return;
+        store.supported = true;
+        support.getDevice().sendDeviceUpdateIntent(context);
     }
 
     private void prepare() {
@@ -115,6 +127,7 @@ public final class VoiceLink implements AutoCloseable {
     }
 
     public void configure(String operation) {
+        cancelGeneration.incrementAndGet();
         cancelled = true;
         post(() -> {
             cancel(1);
@@ -138,6 +151,7 @@ public final class VoiceLink implements AutoCloseable {
     }
 
     public void failure() {
+        cancelGeneration.incrementAndGet();
         cancelled = true;
         post(() -> {
             enrolling = false;
@@ -152,12 +166,18 @@ public final class VoiceLink implements AutoCloseable {
             interrupt();
             return;
         }
-        if (EVENT.equals(uuid) && bytes.length > 1 && bytes[1] == CANCEL) cancelled = true;
+        final long policy = store.revision;
+        final boolean locked = EVENT.equals(uuid) && bytes.length > 1 && bytes[1] == ARM && VoiceActions.isLocked(context);
+        if (EVENT.equals(uuid) && bytes.length > 1 && bytes[1] == CANCEL) {
+            cancelGeneration.incrementAndGet();
+            cancelled = true;
+        }
+        final int generation = cancelGeneration.get();
         long arrival = SystemClock.elapsedRealtime();
         byte[] copy = bytes.clone();
         queued.incrementAndGet();
         post(() -> {
-            try { handle(uuid,copy,arrival); }
+            try { handle(uuid,copy,arrival,policy,generation,locked); }
             catch (Exception | LinkageError invalid) { cancel(7); }
             finally {
                 Arrays.fill(copy,(byte)0);
@@ -167,11 +187,12 @@ public final class VoiceLink implements AutoCloseable {
     }
 
     public void interrupt() {
+        cancelGeneration.incrementAndGet();
         cancelled = true;
         post(() -> cancel(3));
     }
 
-    private void handle(UUID uuid, byte[] data, long arrival) throws Exception {
+    private void handle(UUID uuid, byte[] data, long arrival, long policy, int generation, boolean locked) throws Exception {
         if (!bonded() || !owner) { cancel(2); return; }
         if (EVENT.equals(uuid) && data.length >= 2 && data[1] == ARM) {
             int id = arm(data);
@@ -184,7 +205,9 @@ public final class VoiceLink implements AutoCloseable {
             stream = new VoiceStream(id);
             cancelled = received = false;
             deadline = arrival + 2000;
-            revision = store.revision;
+            revision = policy;
+            lockedAtArm = locked;
+            if (generation != cancelGeneration.get()) { cancel(1); return; }
             settings = store.snapshot();
             if (!valid()) { cancel(1); return; }
             speech.start(settings.german);
@@ -196,6 +219,7 @@ public final class VoiceLink implements AutoCloseable {
         }
         if (stream == null) return;
         if (!valid() || received) { cancel(1); return; }
+        if (EVENT.equals(uuid) && data.length > 1 && data[1] == END) lockedAtArm |= VoiceActions.isLocked(context);
         if (EVENT.equals(uuid)) {
             if (data.length == 7 && data[1] == CANCEL) { cancel(0); return; }
             stream.event(data,arrival);
@@ -206,7 +230,7 @@ public final class VoiceLink implements AutoCloseable {
         }
         if (!stream.complete()) return;
         received = true;
-        deadline = arrival + 10000;
+        deadline = arrival + 9000;
         timeout();
         VoiceStream acknowledged = stream;
         transaction().write(COMMAND,command(stream.id,5,stream.frames))
@@ -227,8 +251,9 @@ public final class VoiceLink implements AutoCloseable {
     private void interpret() {
         if (!valid()) { cancel(1); return; }
         VoiceStore.Entry entry = new VoiceStore.Entry(settings);
-        VoiceActions executor = new VoiceActions(context,address,settings,entry,this::valid,controls);
+        VoiceActions executor = new VoiceActions(context,address,settings,entry,this::valid,controls,lockedAtArm);
         Outcome outcome;
+        boolean staged = false;
         try {
             VoiceSpeech.Final transcript = speech.finish(stream.total,stream.limit);
             entry.speech = transcript.words();
@@ -241,14 +266,27 @@ public final class VoiceLink implements AutoCloseable {
             }
             if (plans == null) throw new Blocked("No phrase");
             entry.understood = describe(plans);
+            if (!settings.trial) {
+                synchronized (store) {
+                    if (!valid()) throw new Blocked("Cancelled");
+                    entry.result = "Outcome unknown";
+                    store.append(entry);
+                    staged = true;
+                }
+            }
             outcome = dispatch(plans,settings.allowed,settings.trial,executor);
         } catch (Blocked blocked) {
             outcome = Outcome.blocked(blocked.getMessage());
         } catch (RuntimeException error) {
             outcome = new Outcome(2,"Unavailable");
         }
-        entry.result = outcome.message();
-        if (store.revision == revision) store.append(entry);
+        synchronized (store) {
+            if (staged) store.record(entry.id,outcome.message());
+            else if (store.revision == revision) {
+                entry.result = outcome.message();
+                store.append(entry);
+            }
+        }
         if (!closed && owner) {
             String preview = switch (outcome.status()) {
                 case 4 -> "Trial";

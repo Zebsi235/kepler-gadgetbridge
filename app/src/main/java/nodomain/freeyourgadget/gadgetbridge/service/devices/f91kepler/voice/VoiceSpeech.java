@@ -20,6 +20,7 @@ final class VoiceSpeech implements AutoCloseable {
     private double confidence;
     private double lastWord;
     private int clipped;
+    private final VoiceTail tail = new VoiceTail();
     private boolean german;
 
     void load(Context context, boolean de) throws IOException {
@@ -65,6 +66,7 @@ final class VoiceSpeech implements AutoCloseable {
 
     void feed(short[] samples) {
         try {
+            tail.accept(samples);
             for (short s : samples) if (s >= 32760 || s <= -32760) clipped++;
             if (recognizer.acceptWaveForm(samples,samples.length)) collect(recognizer.getResult());
         } finally {
@@ -92,7 +94,7 @@ final class VoiceSpeech implements AutoCloseable {
         try {
             collect(recognizer.getFinalResult());
             return new Final(words.toString(), clipped > samples / 100 ? 0 : confidence,
-                    samples < 4800 || (limit && lastWord >= samples / 16000.0 - .18));
+                    samples < 4800 || tail.incomplete(lastWord,limit));
         } finally {
             reset();
         }
@@ -105,6 +107,7 @@ final class VoiceSpeech implements AutoCloseable {
         confidence = 1;
         lastWord = 0;
         clipped = 0;
+        tail.reset();
     }
 
     @Override public void close() {

@@ -8,10 +8,15 @@ import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import static nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoicePolicy.*;
 
 final class VoiceProvider {
+    private static final ThreadPoolExecutor ipc = new ThreadPoolExecutor(0,1,5,TimeUnit.SECONDS,new SynchronousQueue<>());
     private static final String HELPER = "org.kepler.voicehelper";
     private static final Uri URI = Uri.parse("content://" + HELPER + ".plans");
 
@@ -52,7 +57,18 @@ final class VoiceProvider {
         for (Action a : s.allowed) if (a.fixed() || a == Action.ANSWER) allowed.add(a.name());
         request.putStringArrayList("allowed",allowed);
         if (!valid.getAsBoolean() || allowed.isEmpty()) throw new Blocked("Cancelled");
-        Bundle result = call(c,"plan",request);
+        FutureTask<Bundle> job = new FutureTask<>(() -> {
+            if (!valid.getAsBoolean()) throw new Blocked("Cancelled");
+            return call(c,"plan",request);
+        });
+        Bundle result;
+        try {
+            ipc.execute(job);
+            result = job.get(Math.max(1,deadline-SystemClock.elapsedRealtime()-250),TimeUnit.MILLISECONDS);
+        } catch (Exception failure) {
+            job.cancel(true);
+            throw new Blocked("Service unavailable");
+        }
         if (!valid.getAsBoolean() || !id.equals(result.getString("id")) || result.size() != 3)
             throw new Blocked("Invalid response");
         String action = result.getString("action","");

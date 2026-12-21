@@ -1,0 +1,4 @@
+<resources>
+    <string translatable="false" name="pebble_content_provider">nodomain.freeyourgadget.gadgetbridge.voice.pebble</string>
+    <string translatable="false" name="app_name">Kepler Voice Test</string>
+</resources>

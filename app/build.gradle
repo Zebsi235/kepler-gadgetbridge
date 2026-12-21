@@ -232,6 +232,9 @@ android {
     }
 
     sourceSets {
+        if (project.hasProperty("voiceRc")) {
+            mainlineDebug.res.srcDir "src/voiceRc/res"
+        }
         main {
             java.srcDirs += "build/generated/sources/gbdao"
             java.srcDirs += "build/generated/sources/fit"

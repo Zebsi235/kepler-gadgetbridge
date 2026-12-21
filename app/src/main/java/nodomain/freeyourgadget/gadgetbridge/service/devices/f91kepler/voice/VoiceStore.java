@@ -60,12 +60,16 @@ public final class VoiceStore {
         long time = System.currentTimeMillis();
         String speech = "", understood = "", result = "", route = "Offline", language;
         boolean trial;
-        int sent, delivered;
+        int sent;
         boolean failed;
         Entry(State settings) {
             trial = settings.trial;
             language = settings.german ? "DE" : "EN";
         }
+    }
+
+    public static boolean hasVoice(String address) {
+        return stores.containsKey(address) || GBApplication.getDeviceSpecificSharedPrefs(address).contains(KEY);
     }
 
     public static VoiceStore get(String address) {
@@ -160,7 +164,16 @@ public final class VoiceStore {
         if (list == temporary) changed(); else save();
     }
 
-    synchronized void update(String id, String message) {
+    synchronized void record(String id, String message) {
+        for (Entry entry : data().days == 0 ? temporary : data().history) {
+            if (entry.id.equals(id) && entry.sent == 0 && !entry.failed) {
+                update(id,message);
+                return;
+            }
+        }
+    }
+
+    private synchronized void update(String id, String message) {
         for (Entry entry : data().days == 0 ? temporary : data().history) {
             if (entry.id.equals(id)) {
                 entry.result = message;
@@ -174,12 +187,15 @@ public final class VoiceStore {
         if (count < 1 || count > 3 || part < 0 || part >= count) return;
         for (Entry entry : data().days == 0 ? temporary : data().history) {
             if (!entry.id.equals(id) || entry.trial) continue;
+            // The immutable delivery intent cannot carry an authenticated status PDU.
+            // A successful delivery broadcast alone is insufficient to say delivered.
+            if (!sent) return;
             entry.failed |= !ok;
-            if (sent) entry.sent |= 1 << part;
-            else entry.delivered |= 1 << part;
+            entry.sent |= 1 << part;
             int all = (1 << count) - 1;
-            String result = entry.failed ? "SMS failed or incomplete" : entry.sent != all ? "Submitted · status pending"
-                    : entry.delivered == all ? "Delivered" : "Sent to carrier · delivery unknown";
+            String result = (entry.understood.startsWith("Pause music then ") ? "Pause requested. " : "")
+                    + (entry.failed ? "SMS failed or incomplete" : entry.sent != all ? "Submitted · status pending"
+                    : "Sent to carrier · delivery unknown");
             update(id,result);
             break;
         }

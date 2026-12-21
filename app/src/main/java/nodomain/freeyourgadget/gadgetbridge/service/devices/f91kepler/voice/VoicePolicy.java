@@ -126,7 +126,8 @@ final class VoicePolicy {
             if (m.matches()) {
                 String alias = key(m.group(1)), body = m.group(2);
                 if (confidence < .95 || !contacts.containsKey(alias) || body.isBlank() || body.length() > 320
-                        || RESERVED.matcher(body).find() || body.matches("(?i)^(and|to|saying)$"))
+                        || RESERVED.matcher(body).find() || body.matches("(?i)^(and|or|also|plus|to|saying)( .*)?$")
+                        || contacts.containsKey(key(body.split(" ",2)[0])))
                     throw new Blocked("Check recipient or message");
                 plans.add(new Plan(Action.SMS, body, alias));
                 return plans;

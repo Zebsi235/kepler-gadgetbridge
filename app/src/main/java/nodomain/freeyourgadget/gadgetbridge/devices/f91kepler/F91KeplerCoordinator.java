@@ -27,6 +27,9 @@ import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsCustomizer;
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractBLEDeviceCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession;
+import nodomain.freeyourgadget.gadgetbridge.entities.Device;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStore;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceCandidate;
 import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
@@ -52,6 +55,11 @@ public class F91KeplerCoordinator extends AbstractBLEDeviceCoordinator {
      *  are accepted too so a later rename of the advertised name does not
      *  lock the app out. */
     static final Pattern ADVERTISED_NAMES = Pattern.compile("F91 Kepler|Kepler|Kepler Watch");
+
+    @Override
+    protected void deleteDevice(@NonNull GBDevice gbDevice, @NonNull Device device, @NonNull DaoSession session) {
+        VoiceStore.forget(gbDevice.getAddress());
+    }
 
     public F91KeplerCoordinator() {
         // GB creates the coordinator while it scans, before the discovery screen

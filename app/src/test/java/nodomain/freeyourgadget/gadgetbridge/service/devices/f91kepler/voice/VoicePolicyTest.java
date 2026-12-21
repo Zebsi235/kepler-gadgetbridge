@@ -45,7 +45,7 @@ public class VoicePolicyTest implements VoicePolicy.Executor {
         dispatch(request,allowed,false,this);
         assertEquals(1,effects);
         for (String phrase : List.of("do not text mia hello","text maya hello","text mia","text mia saying",
-                "text mia hi and send another", "tell mia hello", "never ring my phone", "call mia", "quote text mia yes"))
+                "text mia hi and send another", "text mia and bob hello", "text mia mia hello", "tell mia hello", "never ring my phone", "call mia", "quote text mia yes"))
             assertThrows(Blocked.class, () -> parse(phrase));
         assertThrows(Blocked.class, () -> match("text mia hello", .9, false, Map.of(), Map.of("mia","fake")));
     }
