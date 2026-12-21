@@ -16,6 +16,8 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler;
 
+import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceLink;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStream;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
@@ -221,6 +223,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         addSupportedService(F91KeplerConstants.UUID_SERVICE_CLOCK);
         addSupportedService(F91KeplerConstants.UUID_SERVICE_DEVICE_CONTROL);
         addSupportedService(F91KeplerConstants.UUID_SERVICE_WEATHER);
+        addSupportedService(VoiceStream.SERVICE);
         addSupportedService(F91KeplerConstants.UUID_SERVICE_MUSIC);
         addSupportedService(F91KeplerConstants.UUID_SERVICE_FIND_PHONE);
         addSupportedService(F91KeplerConstants.UUID_SERVICE_ALERT);   // issue #209
@@ -257,6 +260,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     protected TransactionBuilder initializeDevice(final TransactionBuilder builder) {
         // A new connection: forget the previous one's firmware version, so the
         // 3.1 gate (has31) is closed until THIS watch has reported its version.
+        closeVoice();
         connectedFw = null;
         synchronized (this) {
             linkInitialized = false;
@@ -351,6 +355,12 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
         b.requestMtu(F91KeplerConstants.MTU_REQUEST);
         b.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER);
+        if (F91KeplerFirmware.atLeast(connectedFw,F91KeplerFirmware.MIN_VOICE)
+                && getCharacteristic(VoiceStream.CAPS) != null && getCharacteristic(VoiceStream.OWNER) != null
+                && getCharacteristic(VoiceStream.COMMAND) != null && getCharacteristic(VoiceStream.EVENT) != null
+                && getCharacteristic(VoiceStream.AUDIO) != null) {
+            b.read(VoiceStream.CAPS);
+        }
         b.queue();
     }
 
@@ -387,6 +397,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     public boolean onCharacteristicChanged(final BluetoothGatt gatt,
                                            final BluetoothGattCharacteristic characteristic,
                                            final byte[] value) {
+        final VoiceLink link = voice;
+        if (VoiceStream.EVENT.equals(characteristic.getUuid()) || VoiceStream.AUDIO.equals(characteristic.getUuid())) {
+            if (link != null) link.packet(characteristic.getUuid(),value);
+            return true;
+        }
         if (F91KeplerConstants.UUID_CHAR_MUSIC_CMD.equals(characteristic.getUuid())
                 && value != null && value.length >= 1) {
             final GBDeviceEventMusicControl.Event event = F91KeplerProtocol.musicCommand(value[0]);
@@ -416,6 +431,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
         if (F91KeplerConstants.UUID_CHAR_ALERT_EVENT.equals(characteristic.getUuid())
                 && value != null && value.length >= 1) {
+            if (link != null) link.interrupt();
             handleAlertEvent(value[0]);
             return true;
         }
@@ -474,6 +490,36 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             alertGen++;
             sendFindPhone(event);
             startAlertRingTimeout();
+        }
+    }
+
+    private volatile VoiceLink voice;
+    private volatile long voiceRing;
+
+    private void closeVoice() {
+        VoiceLink link = voice;
+        voice = null;
+        if (link != null) link.close();
+        if (voiceRing != 0 && voiceRing == userFindPhoneSince) {
+            userFindPhoneSince = 0;
+            sendFindPhone(GBDeviceEventFindPhone.Event.STOP);
+        }
+        voiceRing = 0;
+    }
+
+    private void voiceControl(String action) {
+        if ("RING".equals(action) || "STOP".equals(action)) {
+            boolean ring = "RING".equals(action);
+            long start = ring ? SystemClock.elapsedRealtime() : 0;
+            userFindPhoneSince = voiceRing = start;
+            alertRinging = false;
+            alertHandler.removeCallbacks(alertRingTimeout);
+            sendFindPhone(ring ? GBDeviceEventFindPhone.Event.START : GBDeviceEventFindPhone.Event.STOP);
+            if (ring) alertHandler.postDelayed(() -> {
+                if (userFindPhoneSince == start && voiceRing == start) voiceControl("STOP");
+            },30000);
+        } else {
+            handleGBDeviceEvent(new GBDeviceEventMusicControl(GBDeviceEventMusicControl.Event.valueOf(action)));
         }
     }
 
@@ -632,6 +678,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void dispose() {
+        closeVoice();
         liveDisposed = true;   // first: a late link-up must not set the refusal listener again
         forgetLaps();   // a local disconnect need not report the link down
         clearRefusalListener();
@@ -835,6 +882,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             onBondLinkUp();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+            closeVoice();
             batteryPoll.stop();
             endPendingReads();
             lapsReadOnLink = false;
@@ -954,6 +1002,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (status != BluetoothGatt.GATT_SUCCESS && bondWatch().onOperationStatus(status)) {
             watchStuckLink(gatt);
         }
+        if (VoiceStream.CAPS.equals(characteristic.getUuid()) || VoiceStream.OWNER.equals(characteristic.getUuid())) {
+            if (VoiceStream.CAPS.equals(characteristic.getUuid()) && status == BluetoothGatt.GATT_SUCCESS
+                    && F91KeplerFirmware.atLeast(connectedFw,F91KeplerFirmware.MIN_VOICE)
+                    && VoiceStream.supported(value,getMTU())) {
+                closeVoice();
+                voice = new VoiceLink(this,gatt.getDevice(),
+                        () -> getDevice().isBusy() || transfers.isRunning(F91KeplerTransfer.IMAGE),this::voiceControl);
+            }
+            VoiceLink link = voice;
+            if (link != null) link.readBack(characteristic.getUuid(),value,status == BluetoothGatt.GATT_SUCCESS,getMTU());
+            return true;
+        }
         if (DeviceInfoProfile.UUID_CHARACTERISTIC_FIRMWARE_REVISION_STRING.equals(characteristic.getUuid())) {
             // Before super: the profile reports (handleDeviceInfo) from within it.
             // A failed read leaves the old value in the profile: keep waiting.
@@ -1036,6 +1096,12 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                                          final int status) {
         if (status != BluetoothGatt.GATT_SUCCESS && bondWatch().onOperationStatus(status)) {
             watchStuckLink(gatt);
+        }
+        if (characteristic != null && (VoiceStream.COMMAND.equals(characteristic.getUuid())
+                || VoiceStream.OWNER.equals(characteristic.getUuid()))) {
+            VoiceLink link = voice;
+            if (link != null && status != BluetoothGatt.GATT_SUCCESS) link.failure();
+            return true;
         }
         // A refused 4-byte time zone is not a failed transfer: the 2-byte fallback below sends it.
         // Nor is the alert stop, which is no transfer at all (an early 3.3.2 rc may refuse it).
@@ -2822,6 +2888,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     @Override
     public void onSendConfiguration(final String config) {
         super.onSendConfiguration(config);
+        if (config != null && config.startsWith("f91_voice_")) {
+            VoiceLink link = voice;
+            if (link != null) link.configure(config);
+            return;
+        }
         switch (config) {
             case DeviceSettingsPreferenceConst.PREF_TIMEFORMAT:
                 transfers.queue("set time mode", F91KeplerTransfer.SETTINGS, true, this::addTimeMode);

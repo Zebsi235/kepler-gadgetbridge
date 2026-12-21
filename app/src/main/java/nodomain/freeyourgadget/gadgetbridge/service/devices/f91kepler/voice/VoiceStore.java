@@ -60,6 +60,8 @@ public final class VoiceStore {
         long time = System.currentTimeMillis();
         String speech = "", understood = "", result = "", route = "Offline", language;
         boolean trial;
+        int sent, delivered;
+        boolean failed;
         Entry(State settings) {
             trial = settings.trial;
             language = settings.german ? "DE" : "EN";
@@ -165,6 +167,21 @@ public final class VoiceStore {
                 if (data().days == 0) changed(); else save();
                 return;
             }
+        }
+    }
+
+    synchronized void carrier(String id, boolean sent, int part, int count, boolean ok) {
+        if (count < 1 || count > 3 || part < 0 || part >= count) return;
+        for (Entry entry : data().days == 0 ? temporary : data().history) {
+            if (!entry.id.equals(id) || entry.trial) continue;
+            entry.failed |= !ok;
+            if (sent) entry.sent |= 1 << part;
+            else entry.delivered |= 1 << part;
+            int all = (1 << count) - 1;
+            String result = entry.failed ? "SMS failed or incomplete" : entry.sent != all ? "Submitted · status pending"
+                    : entry.delivered == all ? "Delivered" : "Sent to carrier · delivery unknown";
+            update(id,result);
+            break;
         }
     }
 

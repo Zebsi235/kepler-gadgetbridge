@@ -22,10 +22,11 @@ jobs:
         run: tools/voice-models.sh
       - name: Build debug and run Kepler tests
         run: |
-          ./gradlew -PvoiceRc=${{ github.run_number }} :app:assembleMainlineDebug :app:testMainlineDebugUnitTest --tests '*f91kepler*'
+          ./gradlew -PvoiceRc=${{ github.run_number }} :app:assembleMainlineDebug :voicehelper:assembleDebug :app:testMainlineDebugUnitTest --tests '*f91kepler*'
       - uses: actions/upload-artifact@v4
         with:
           name: voice-rc${{ github.run_number }}
           path: |
             app/build/outputs/apk/mainline/debug/*.apk
+            voicehelper/build/outputs/apk/debug/*.apk
             app/build/test-results/testMainlineDebugUnitTest/*.xml

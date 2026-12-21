@@ -863,7 +863,8 @@ public final class BtLEQueue implements Thread.UncaughtExceptionHandler {
                                             @NonNull BluetoothGattCharacteristic characteristic,
                                             @NonNull byte[] value) {
             if (LOG.isDebugEnabled()) {
-                String content = GB.hexdump(value);
+                String content = nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStream.AUDIO.equals(characteristic.getUuid())
+                        ? "[private]" : GB.hexdump(value);
                 LOG.debug("onCharacteristicChanged: {} <@ {}", characteristic.getUuid(), content);
             }
             if (!checkCorrectGattInstance(gatt, "onCharacteristicChanged check")) {

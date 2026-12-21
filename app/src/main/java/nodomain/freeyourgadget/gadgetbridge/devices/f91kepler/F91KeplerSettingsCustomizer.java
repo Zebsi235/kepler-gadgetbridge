@@ -136,6 +136,7 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         GATES.put(F91KeplerConstants.PREF_SECOND_ZONE_ID, F91KeplerFirmware.MIN_SECOND_ZONE);
         GATES.put(F91KeplerConstants.PREF_SECOND_ZONE_NAME, F91KeplerFirmware.MIN_SECOND_ZONE);
         // 3.3.6: UiOptions bit 5, the second date layout
+        GATES.put("f91_voice", F91KeplerFirmware.MIN_VOICE);
         GATES.put(F91KeplerConstants.PREF_DATE_LAYOUT, F91KeplerFirmware.MIN_DATE_LAYOUT);
     }
 
@@ -569,7 +570,16 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         for (final String key : GATES.keySet()) {
             final Preference pref = handler.findPreference(key);
             if (pref != null) {
-                pref.setVisible(isVisible(key, fw));
+                if ("f91_voice".equals(key)) {
+                    pref.setVisible(isVisible(key, fw) && device != null && device.isInitialized()
+                            && nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStore.get(device.getAddress()).supported());
+                    pref.setOnPreferenceClickListener(p -> {
+                        Intent intent = new Intent(handler.getContext(), nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceActivity.class);
+                        intent.putExtra(GBDevice.EXTRA_DEVICE, device);
+                        handler.getContext().startActivity(intent);
+                        return true;
+                    });
+                } else pref.setVisible(isVisible(key, fw));
             }
         }
         for (final String key : KEYS_PRE31) {
