@@ -10,7 +10,7 @@ import org.vosk.LogLevel;
 import java.io.*;
 import java.util.Arrays;
 import java.util.List;
-import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 
 import static nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoicePolicy.Blocked;
 
@@ -63,7 +63,7 @@ final class VoiceSpeech implements AutoCloseable {
         if (model == null || de != german) throw new Blocked("Speech unavailable");
         reset();
         recognizer = vocabulary.isEmpty() ? new Recognizer(model,16000f)
-                : new Recognizer(model,16000f,new Gson().toJson(vocabulary));
+                : new Recognizer(model,16000f,new GsonBuilder().disableHtmlEscaping().create().toJson(vocabulary));
         recognizer.setWords(true);
     }
 
