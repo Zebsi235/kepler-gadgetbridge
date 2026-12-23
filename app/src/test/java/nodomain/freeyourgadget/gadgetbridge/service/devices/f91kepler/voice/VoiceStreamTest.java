@@ -40,6 +40,8 @@ public class VoiceStreamTest {
         assertEquals("Muesli 🥣", preview("Müsli 🥣"));
         assertEquals("123456789012345678901234", preview("123456789012345678901234"));
         assertEquals("123456789012345678901...", preview("1234567890123456789012345"));
+        // The watch shows the start of the answer, so readable umlauts matter more than the end.
+        assertEquals("Gruesse fuer Mueller:...", preview("Grüße für Müller: 12 Uhr"));
         // 23 Greek letters, but 27 Latin ones.
         assertEquals("Thessaloniki, psychi,...", preview("Θεσσαλονίκη, ψυχή, θέμα"));
     }

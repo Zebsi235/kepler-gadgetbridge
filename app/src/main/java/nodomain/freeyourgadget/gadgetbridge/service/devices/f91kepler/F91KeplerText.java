@@ -164,7 +164,7 @@ public final class F91KeplerText {
                 continue;
             }
             final char prev = i > 0 ? text.charAt(i - 1) : ' ';
-            final char next = i + 1 < text.length() ? text.charAt(i + 1) : ' ';
+            final int next = i + 1 < text.length() ? text.codePointAt(i + 1) : ' ';
             final String decomposed = Normalizer.normalize(String.valueOf(c), Normalizer.Form.NFKD);
             final String base = decomposed.replaceAll("\\p{M}+", "");
             // An accent on the ο or a diaeresis on the υ makes them two sounds.
@@ -188,14 +188,18 @@ public final class F91KeplerText {
                 && (block == Character.UnicodeBlock.GREEK || block == Character.UnicodeBlock.GREEK_EXTENDED);
     }
 
-    private static boolean isLatinLetter(final char c) {
-        final Character.UnicodeBlock block = Character.UnicodeBlock.of(c);
-        return Character.isLetter(c)
-                && (block == Character.UnicodeBlock.BASIC_LATIN
+    /** Any Latin letter, also a fullwidth or "bold" one, which decomposes to a plain letter. */
+    private static boolean isLatinLetter(final int cp) {
+        if (!Character.isLetter(cp)) {
+            return false;
+        }
+        final String d = Normalizer.normalize(new String(Character.toChars(cp)), Normalizer.Form.NFKD);
+        final Character.UnicodeBlock block = Character.UnicodeBlock.of(d.codePointAt(0));
+        return block == Character.UnicodeBlock.BASIC_LATIN
                 || block == Character.UnicodeBlock.LATIN_1_SUPPLEMENT
                 || block == Character.UnicodeBlock.LATIN_EXTENDED_A
                 || block == Character.UnicodeBlock.LATIN_EXTENDED_B
-                || block == Character.UnicodeBlock.LATIN_EXTENDED_ADDITIONAL);
+                || block == Character.UnicodeBlock.LATIN_EXTENDED_ADDITIONAL;
     }
 
     /**

@@ -55,7 +55,9 @@ public final class VoiceStream {
 
     /** An answer as the watch can draw it, at most 24 characters. Converted before the cut. */
     static String preview(String answer) {
-        // Every firmware with Voice (4.1.0 on) draws the box itself.
+        // The Voice screen draws "?" for anything that is not ASCII, so umlauts are
+        // spelled out as well. true: Voice needs firmware 4.1.0, and from 3.1.14 on
+        // symbols without a look-alike are left to the watch.
         String text = F91KeplerText.fold(answer, true);
         return text.codePointCount(0, text.length()) <= 24 ? text
                 : text.substring(0, text.offsetByCodePoints(0, 21)) + "...";

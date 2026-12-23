@@ -140,6 +140,9 @@ public class F91KeplerTextTest {
         assertGreek("5 ug", "5 \u00B5g"); // the separate micro sign
         assertGreek("5 uA", "5 μÅ");
         assertGreek("5 uA", "5 μA\u030A");
+        // Fullwidth and mathematical bold A.
+        assertGreek("5 uA", "5 μ\uFF21");
+        assertGreek("5 uA", "5 μ\uD835\uDC00");
         assertGreek("mia", "μία");
     }
 
