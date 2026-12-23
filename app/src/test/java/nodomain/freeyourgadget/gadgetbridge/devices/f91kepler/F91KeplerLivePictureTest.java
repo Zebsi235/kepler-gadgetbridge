@@ -39,6 +39,16 @@ public class F91KeplerLivePictureTest {
     }
 
     @Test
+    public void foldsGreekToLatinLetters() {
+        assertEquals("Geia sou", F91KeplerLiveCanvas.folded("Γειά σου"));
+        assertEquals("Giorgos Muller: Strasse", F91KeplerLiveCanvas.folded("Γιώργος Müller: Straße"));
+        assertEquals("Papadopoulos oy a", F91KeplerLiveCanvas.folded("Παπαδόπουλος οϋ ᾶ"));
+        assertEquals("oy", F91KeplerLiveCanvas.folded("ου\u0308"));
+        assertEquals("5 ug, 5 ug", F91KeplerLiveCanvas.folded("5 μg, 5 \u00B5g"));
+        assertEquals("Привет", F91KeplerLiveCanvas.folded("Привет"));
+    }
+
+    @Test
     public void unknownCharactersDrawAsTheBox() {
         assertArrayEquals(new int[]{'A' - 32, F91KeplerLiveCanvas.BOX}, F91KeplerLiveCanvas.glyphs("A☃"));
     }

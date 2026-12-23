@@ -149,6 +149,11 @@ public class F91KeplerProtocol31Test {
     }
 
     @Test
+    public void sanitizeCounterName_spellsGreekInLatinLetters() {
+        assertEquals("Kafes", F91KeplerProtocol.sanitizeCounterName("Καφές"));
+    }
+
+    @Test
     public void counterName_emptyRemovesTheCounter() {
         assertArrayEquals(b(0xFF, 0xFF), F91KeplerProtocol.counterName(""));
         assertArrayEquals(b(0xFF, 0xFF), F91KeplerProtocol.counterName(null));
