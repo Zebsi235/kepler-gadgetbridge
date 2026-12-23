@@ -19,9 +19,12 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.BIT_TEXT;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.UUID_CHAR_NOTIFICATION_BAR;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.UUID_CHAR_NOTIFICATION_ENTRY;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -29,18 +32,31 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.service.notification.StatusBarNotification;
+
 import org.junit.Test;
 import org.mockito.MockedStatic;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowSystemClock;
 
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Queue;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
+import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.NotificationListener;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
+import nodomain.freeyourgadget.gadgetbridge.service.btle.BtLEAction;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.amazfitbip.AmazfitBipSupport;
 import nodomain.freeyourgadget.gadgetbridge.test.TestBase;
@@ -106,6 +122,139 @@ public class F91KeplerReconnectTest extends TestBase {
             afterDismissal.restoreNotifications(dismissedWrites);
             verifyEmpty(dismissedWrites);
             afterDismissal.dispose();
+        }
+    }
+
+    /** The listener skips some removals, for example outside the notification times. */
+    @Test
+    public void reconnectDropsAMessageGoneFromTheShadeThatTheListenerStillCountsAsActive() {
+        final NotificationSpec message = message();
+        final StatusBarNotification shown = mock(StatusBarNotification.class);
+        when(shown.getKey()).thenReturn(message.getKey());
+        final NotificationListener listener = mock(NotificationListener.class);
+        when(listener.getActiveNotifications()).thenReturn(new StatusBarNotification[]{shown});
+        try (MockedStatic<NotificationListener> phone = mockStatic(NotificationListener.class)) {
+            phone.when(NotificationListener::getRunning).thenReturn(listener);
+            phone.when(() -> NotificationListener.isPostedNotification(message.getId())).thenReturn(true);
+            phone.when(() -> NotificationListener.isPostedByRunningListener(message.getId())).thenReturn(true);
+            phone.when(() -> NotificationListener.isNotificationActive(message.getId())).thenReturn(true);
+
+            final F91KeplerSupport first = connect("watch-a", mock(TransactionBuilder.class));
+            first.onNotification(message);
+            first.dispose();
+
+            final TransactionBuilder shownWrites = mock(TransactionBuilder.class);
+            final F91KeplerSupport whileShown = connect("watch-a", shownWrites);
+            whileShown.restoreNotifications(shownWrites);
+            verifyMessage(shownWrites);
+            whileShown.dispose();
+
+            when(listener.getActiveNotifications()).thenReturn(new StatusBarNotification[0]);
+            final TransactionBuilder dismissedWrites = mock(TransactionBuilder.class);
+            final F91KeplerSupport afterDismissal = connect("watch-a", dismissedWrites);
+            afterDismissal.restoreNotifications(dismissedWrites);
+            verifyEmpty(dismissedWrites);
+            afterDismissal.dispose();
+        }
+    }
+
+    /** Runs the real connect setup and keeps the last value written to each notification characteristic. */
+    private static class SetupLink extends F91KeplerSupport {
+        final Map<UUID, BluetoothGattCharacteristic> characteristics = new HashMap<>();
+        final Map<UUID, byte[]> watch = new HashMap<>();
+        final Queue<TransactionBuilder> queued = new ArrayDeque<>();
+        final BluetoothGatt gatt = mock(BluetoothGatt.class);
+        GBDevice.State state = GBDevice.State.CONNECTED;
+
+        SetupLink(final F91KeplerNotificationState notifications, final String address) {
+            super(notifications);
+            for (final UUID uuid : new UUID[]{UUID_CHAR_NOTIFICATION_BAR, UUID_CHAR_NOTIFICATION_ENTRY}) {
+                characteristics.put(uuid, new BluetoothGattCharacteristic(uuid,
+                        BluetoothGattCharacteristic.PROPERTY_WRITE, BluetoothGattCharacteristic.PERMISSION_WRITE));
+            }
+            when(gatt.writeCharacteristic(any())).thenAnswer(call -> {
+                final BluetoothGattCharacteristic written = call.getArgument(0);
+                watch.put(written.getUuid(), written.getValue().clone());
+                return true;
+            });
+            final GBDevice device = mock(GBDevice.class);
+            when(device.getAddress()).thenReturn(address);
+            when(device.isInitialized()).thenAnswer(call -> state == GBDevice.State.INITIALIZED);
+            doAnswer(call -> {
+                state = call.getArgument(0);
+                return null;
+            }).when(device).setUpdateState(any(GBDevice.State.class), any());
+            setContext(device, mock(BluetoothAdapter.class), GBApplication.getContext());
+        }
+
+        @Override
+        public BluetoothGattCharacteristic getCharacteristic(final UUID uuid) {
+            return characteristics.get(uuid);
+        }
+
+        @Override
+        public TransactionBuilder createTransactionBuilder(final String name) {
+            final TransactionBuilder builder = spy(super.createTransactionBuilder(name));
+            doAnswer(call -> {
+                queued.add(builder);
+                return null;
+            }).when(builder).queue();
+            return builder;
+        }
+
+        void run(final TransactionBuilder transaction) {
+            for (final BtLEAction action : transaction.getTransaction().getActions()) {
+                if (!action.run(gatt)) {
+                    return;   // as the queue does
+                }
+            }
+        }
+
+        void runQueued() {
+            ShadowLooper.idleMainLooper();
+            while (!queued.isEmpty()) {
+                run(queued.remove());
+                ShadowLooper.idleMainLooper();
+            }
+        }
+    }
+
+    @Test
+    public void aMessageDismissedWhileTheWatchIsBeingSetUpLeavesNoMark() {
+        final String address = "watch-a";
+        GBApplication.getDeviceSpecificSharedPrefs(address).edit()
+                .putBoolean(F91KeplerConstants.PREF_NAME_MIGRATED, true)
+                .putBoolean(F91KeplerConstants.PREF_IMAGE_GAVE_UP, true)   // no stored picture to check
+                .commit();
+        final NotificationSpec message = message();
+        try (MockedStatic<NotificationListener> phone = mockStatic(NotificationListener.class)) {
+            phone.when(() -> NotificationListener.isPostedNotification(message.getId())).thenReturn(true);
+            phone.when(() -> NotificationListener.isPostedByRunningListener(message.getId())).thenReturn(true);
+            phone.when(() -> NotificationListener.isNotificationActive(message.getId())).thenReturn(true);
+            final F91KeplerNotificationState notifications = new F91KeplerNotificationState();
+            notifications.add(message.getId(), F91KeplerNotificationTracker.Category.TEXT, message.getKey(), 0,
+                    "Chat", "Sam");
+
+            final SetupLink kept = new SetupLink(notifications, address);
+            kept.run(kept.initializeDevice(kept.createTransactionBuilder("setup")));
+            kept.runQueued();
+            assertEquals(GBDevice.State.INITIALIZED, kept.state);
+            assertArrayEquals(new byte[]{(byte) BIT_TEXT}, kept.watch.get(UUID_CHAR_NOTIFICATION_BAR));
+            assertArrayEquals(F91KeplerProtocol.notificationEntry(0, 1, "Chat", "Sam"),
+                    kept.watch.get(UUID_CHAR_NOTIFICATION_ENTRY));
+            kept.dispose();
+
+            final SetupLink link = new SetupLink(notifications, address);
+            final TransactionBuilder setup = link.initializeDevice(link.createTransactionBuilder("setup"));
+            // The listener records this, but tells no watch that is not initialized yet.
+            phone.when(() -> NotificationListener.isNotificationActive(message.getId())).thenReturn(false);
+            link.run(setup);
+            link.runQueued();
+            assertEquals(GBDevice.State.INITIALIZED, link.state);
+            assertArrayEquals(new byte[]{0}, link.watch.get(UUID_CHAR_NOTIFICATION_BAR));
+            assertArrayEquals(F91KeplerProtocol.notificationEntry(0, 0, "", ""),
+                    link.watch.get(UUID_CHAR_NOTIFICATION_ENTRY));
+            link.dispose();
         }
     }
 
