@@ -7,6 +7,8 @@ import java.util.Arrays;
 import java.util.UUID;
 import java.util.zip.CRC32;
 
+import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.F91KeplerText;
+
 /** One authenticated D6F0 recording. The caller discards the stream on any parse error. */
 public final class VoiceStream {
     private static UUID uuid(int suffix) {
@@ -49,6 +51,14 @@ public final class VoiceStream {
         out.put((byte) 1).put((byte) opcode).putInt(id).put((byte) value);
         if (opcode == 5) out.put((byte) (value >>> 8));
         return out.array();
+    }
+
+    /** An answer as the watch can draw it, at most 24 characters. Converted before the cut. */
+    static String preview(String answer) {
+        // Every firmware with Voice (4.1.0 on) draws the box itself.
+        String text = F91KeplerText.fold(answer, true);
+        return text.codePointCount(0, text.length()) <= 24 ? text
+                : text.substring(0, text.offsetByCodePoints(0, 21)) + "...";
     }
 
     static byte[] result(int id, int status, String text) {

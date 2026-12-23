@@ -138,6 +138,8 @@ public class F91KeplerTextTest {
     public void greekMuBeforeALatinLetterIsMicro() {
         assertGreek("5 ug, 10 um, 5ug", "5 μg, 10 μm, 5μg");
         assertGreek("5 ug", "5 \u00B5g"); // the separate micro sign
+        assertGreek("5 uA", "5 μÅ");
+        assertGreek("5 uA", "5 μA\u030A");
         assertGreek("mia", "μία");
     }
 

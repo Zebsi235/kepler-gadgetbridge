@@ -35,6 +35,15 @@ public class VoiceStreamTest {
         assertThrows(IllegalArgumentException.class, () -> command(42,3,1));
     }
 
+    @Test public void answersAreConvertedBeforeTheCut() {
+        assertEquals("Geia sou", preview("Γειά σου"));
+        assertEquals("Muesli 🥣", preview("Müsli 🥣"));
+        assertEquals("123456789012345678901234", preview("123456789012345678901234"));
+        assertEquals("123456789012345678901...", preview("1234567890123456789012345"));
+        // 23 Greek letters, but 27 Latin ones.
+        assertEquals("Thessaloniki, psychi,...", preview("Θεσσαλονίκη, ψυχή, θέμα"));
+    }
+
     @Test public void cancelIsBoundToOneSession() {
         byte[] c = {1,CANCEL,42,0,0,0,1};
         assertTrue(isCancel(c,42));

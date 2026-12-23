@@ -325,7 +325,7 @@ public final class VoiceLink implements AutoCloseable {
             }
         }
         if (!closed && owner) {
-            String preview = switch (outcome.status()) {
+            String answer = switch (outcome.status()) {
                 case 4 -> "Trial";
                 case 1 -> "Requested";
                 case 0 -> !battery && executor.locked() ? "Done" : outcome.message();
@@ -333,9 +333,7 @@ public final class VoiceLink implements AutoCloseable {
                 case 5 -> "Blocked";
                 default -> "Try again";
             };
-            if (preview.codePointCount(0,preview.length()) > 24)
-                preview = preview.substring(0,preview.offsetByCodePoints(0,21)) + "...";
-            transaction().write(COMMAND,result(stream.id,outcome.status(),preview)).queue();
+            transaction().write(COMMAND,result(stream.id,outcome.status(),preview(answer))).queue();
         }
         cancel(0);
     }

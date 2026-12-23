@@ -173,7 +173,7 @@ public final class F91KeplerText {
                 out.append('u');
             } else if (afterPlainO && base.equals("Υ")) {
                 out.append('U');
-            } else if (c == 'μ' && isAsciiLetter(next) && !isGreekLetter(prev)) {
+            } else if (c == 'μ' && isLatinLetter(next) && !isGreekLetter(prev)) {
                 out.append('u');
             } else {
                 out.append(GREEK.transliterate(base));
@@ -188,8 +188,14 @@ public final class F91KeplerText {
                 && (block == Character.UnicodeBlock.GREEK || block == Character.UnicodeBlock.GREEK_EXTENDED);
     }
 
-    private static boolean isAsciiLetter(final char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    private static boolean isLatinLetter(final char c) {
+        final Character.UnicodeBlock block = Character.UnicodeBlock.of(c);
+        return Character.isLetter(c)
+                && (block == Character.UnicodeBlock.BASIC_LATIN
+                || block == Character.UnicodeBlock.LATIN_1_SUPPLEMENT
+                || block == Character.UnicodeBlock.LATIN_EXTENDED_A
+                || block == Character.UnicodeBlock.LATIN_EXTENDED_B
+                || block == Character.UnicodeBlock.LATIN_EXTENDED_ADDITIONAL);
     }
 
     /**
