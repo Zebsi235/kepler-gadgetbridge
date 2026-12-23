@@ -288,12 +288,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // weather refresh -- so without this a reconnect leaves the slot empty
         // until the next refresh. No-op if GB has no weather yet.
         transfers.add(builder, F91KeplerTransfer.WEATHER, false, this::addWeather);
-        // Likewise re-push the notification history (also volatile on the watch),
-        // and the face's notification mark with it: a notification dismissed on
-        // the phone while the link was down would otherwise leave the mark lit.
-        // GB drops removals for a device that is not connected, so first forget
-        // the notifications the phone no longer shows.
-        transfers.add(builder, F91KeplerTransfer.NOTIFICATIONS, false, this::restoreNotifications);
         // And the uploaded image -- but that one is 28 writes, so ask the watch
         // what it is holding first instead of re-sending it on every reconnect.
         // A live picture switched off while the watch was away is not sent again.
@@ -836,6 +830,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         bondWatch().onInitialized();
         F91KeplerPairAgainReceiver.cancelNotification(getContext(), getDevice().getAddress());
         runPendingRestores();
+        // Likewise re-push the notification history (also volatile on the watch),
+        // and the face's notification mark with it: a notification dismissed on
+        // the phone while the link was down would otherwise leave the mark lit.
+        // GB drops removals for a device that is not initialized, so this looks at
+        // the phone only now, and on the main thread, where GB's removals arrive:
+        // a later one is queued behind it.
+        alertHandler.post(() -> {
+            if (getDevice().isInitialized()) {
+                transfers.queue("restore notifications", F91KeplerTransfer.NOTIFICATIONS, false,
+                        this::restoreNotifications);
+            }
+        });
         // The live picture after the connect setup and its image check have settled.
         liveHandler.removeCallbacks(liveTick);
         liveHandler.postDelayed(liveTick, F91KeplerConstants.LIVE_CONNECT_DELAY_MS);
@@ -1743,19 +1749,14 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     }
 
     /**
-     * Whether a NotificationListener notification is still on the phone. The
-     * running listener vouches for the ids it posted. Older ones (posted before
-     * the listener restarted, or beyond its id window) are looked up by key in
-     * the phone's list; when that cannot be read (no listener bound) the answer
-     * is yes, so nothing is dropped and the next connect checks again.
+     * Whether a NotificationListener notification is still on the phone: not
+     * dismissed as far as the listener knows, and in the phone's list. When that
+     * list cannot be read (no listener bound), an id the listener does not know
+     * (posted before it restarted, or beyond its id window) counts as showing,
+     * so nothing is dropped and the next connect checks again.
      */
     private static boolean isStillShowing(final int id, final String key) {
-        final Boolean showing = listenerVouches(id);
-        if (showing != null) {
-            return showing;
-        }
-        final Set<String> keys = phoneNotificationKeys();
-        return keys == null || keys.contains(key);
+        return F91KeplerNotificationState.isStillShowing(listenerVouches(id), key, phoneNotificationKeys());
     }
 
     /** Whether the running listener says the id is showing; null if it cannot tell. */

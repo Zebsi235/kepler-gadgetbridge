@@ -16,6 +16,8 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler;
 
+import androidx.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -88,23 +90,35 @@ public final class F91KeplerNotificationState {
         return !expired.isEmpty();
     }
 
-    /** Older listener ids can only be checked by key. Read the phone list at most once. */
+    /**
+     * Whether a listener notification is still on the phone. Either source can say it is gone:
+     * the listener misses removals it skips (outside the notification times, for example).
+     *
+     * @param listenerSays whether the listener counts it as active, null if it cannot tell
+     * @param phoneKeys    the keys the phone shows now, null if they cannot be read
+     */
+    static boolean isStillShowing(@Nullable final Boolean listenerSays, final String key,
+                                  @Nullable final Set<String> phoneKeys) {
+        if (Boolean.FALSE.equals(listenerSays)) {
+            return false;
+        }
+        if (phoneKeys == null || phoneKeys.contains(key)) {
+            return true;
+        }
+        return listenerSays != null && key.isEmpty();   // no key to look up: only the listener knows
+    }
+
+    /** Forget the listener notifications the phone no longer shows. Reads the phone list at most once. */
     synchronized void dropInactiveNotifications(final IntFunction<Boolean> listenerVouches,
                                                 final Supplier<Set<String>> phoneNotificationKeys) {
-        Set<String> phoneKeys = null;
-        boolean phoneKeysRead = false;
+        if (listenerKeys.isEmpty()) {
+            return;
+        }
+        final Set<String> phoneKeys = phoneNotificationKeys.get();
         for (final var it = listenerKeys.entrySet().iterator(); it.hasNext(); ) {
             final Map.Entry<Integer, String> entry = it.next();
             final int id = entry.getKey();
-            Boolean showing = listenerVouches.apply(id);
-            if (showing == null) {
-                if (!phoneKeysRead) {
-                    phoneKeys = phoneNotificationKeys.get();
-                    phoneKeysRead = true;
-                }
-                showing = phoneKeys == null || phoneKeys.contains(entry.getValue());
-            }
-            if (!showing) {
+            if (!isStillShowing(listenerVouches.apply(id), entry.getValue(), phoneKeys)) {
                 tracker.remove(id);
                 recent.removeIf(item -> item.id() == id);
                 it.remove();
