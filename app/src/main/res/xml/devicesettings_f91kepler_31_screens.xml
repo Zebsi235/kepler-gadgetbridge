@@ -27,4 +27,16 @@
             android:title="@string/f91_pref_title_counter_name_2"
             app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
+    <!-- Firmware 3.1 stopwatch laps (Record LAP, read-only): shown only, the
+         summary is set by F91KeplerSettingsCustomizer from the last read.
+         Gated like the category above. -->
+    <PreferenceCategory
+        android:key="f91_pref_category_stopwatch"
+        android:title="@string/f91_pref_header_stopwatch">
+        <Preference
+            android:key="f91_stopwatch_laps"
+            android:title="@string/f91_pref_title_stopwatch_laps"
+            android:selectable="false"
+            android:persistent="false" />
+    </PreferenceCategory>
 </androidx.preference.PreferenceScreen>

@@ -62,6 +62,9 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
+      - name: Verify offline speech packs
+        run: tools/voice-models.sh
+
       - name: Configure signing key
         id: signing
         env:

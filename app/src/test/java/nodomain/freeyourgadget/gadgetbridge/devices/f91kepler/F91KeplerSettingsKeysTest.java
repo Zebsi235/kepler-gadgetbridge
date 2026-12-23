@@ -52,11 +52,14 @@ public class F91KeplerSettingsKeysTest {
 
     /** Read by the support class when used; nothing to send on change. */
     private static final Set<String> PHONE_ONLY = new HashSet<>(Arrays.asList(
+            "f91_voice", // Opens local conversation. Enrollment is explicit.
             F91KeplerConstants.PREF_ALERT_TIMER, F91KeplerConstants.PREF_ALERT_ALARM,
             F91KeplerConstants.PREF_ALERT_MODE, F91KeplerConstants.PREF_NOTIFICATION_POPUP,
             F91KeplerConstants.PREF_IMAGE_UPLOAD, F91KeplerConstants.PREF_RECONNECT_ON_BT_ON,
             // a button: its click sends it (notifyPreferenceChanged), there is no value
-            F91KeplerConstants.PREF_SOUND_TEST));
+            F91KeplerConstants.PREF_SOUND_TEST,
+            // shown only: what the watch holds
+            F91KeplerConstants.PREF_STOPWATCH_LAPS));
 
     private static File xmlDir() {
         File dir = new File("").getAbsoluteFile();

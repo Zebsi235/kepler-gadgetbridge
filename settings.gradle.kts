@@ -34,6 +34,7 @@ dependencyResolutionManagement {
 rootProject.name = "Gadgetbridge"
 
 include(":app")
+include(":voicehelper")
 include(":GBDaoGenerator")
 include(":FitCodeGenerator")
 include(":KaitaiAuxGenerator")

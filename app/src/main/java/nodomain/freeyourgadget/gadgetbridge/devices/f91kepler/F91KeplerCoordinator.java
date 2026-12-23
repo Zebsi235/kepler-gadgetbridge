@@ -32,6 +32,7 @@ import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpec
 import nodomain.freeyourgadget.gadgetbridge.devices.AbstractBLEDeviceCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession;
 import nodomain.freeyourgadget.gadgetbridge.entities.Device;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStore;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceCandidate;
 import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
@@ -106,6 +107,7 @@ public class F91KeplerCoordinator extends AbstractBLEDeviceCoordinator {
     protected void deleteDevice(@NonNull final GBDevice device, @NonNull final Device storedDevice,
                                 @NonNull final DaoSession session) {
         notifications.remove(device.getAddress().toUpperCase(Locale.ROOT));
+        VoiceStore.forget(device.getAddress());
     }
 
     @Override

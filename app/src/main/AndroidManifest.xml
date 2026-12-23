@@ -169,6 +169,7 @@
         android:name="android.hardware.usb.accessory"
         android:required="false" />
 
+    <uses-permission android:name="org.kepler.voicehelper.INTERPRET" />
     <application
         android:name=".GBApplication"
         android:allowBackup="false"
@@ -330,6 +331,9 @@
             android:name=".activities.NotificationsAppIconUploadActivity"
             android:label="@string/notifications_app_icon_upload"
             android:parentActivityName=".activities.devicesettings.DeviceSettingsActivity" />
+        <activity android:name=".service.devices.f91kepler.voice.VoiceActivity"
+            android:exported="false" android:label="@string/f91_voice" android:theme="@android:style/Theme.Material.NoActionBar" />
+        <receiver android:name=".service.devices.f91kepler.voice.VoiceReceiver" android:exported="false" />
         <activity
             android:name=".devices.f91kepler.F91KeplerImageActivity"
             android:label="@string/f91_pref_title_image"
@@ -1515,6 +1519,7 @@
     </application>
 
     <queries>
+        <package android:name="org.kepler.voicehelper" />
         <package android:name="com.google.android.apps.healthdata" />
         <!-- F91 Kepler live picture: the to-do apps' providers -->
         <provider android:authorities="org.tasks.api" />

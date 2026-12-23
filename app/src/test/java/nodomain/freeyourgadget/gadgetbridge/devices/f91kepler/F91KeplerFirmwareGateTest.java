@@ -214,10 +214,18 @@ public class F91KeplerFirmwareGateTest {
     }
 
     @Test
-    public void threeThreeSixShowsEverything() throws Exception {
+    public void voiceRequiresFourOne() throws Exception {
+        assertFalse(shown(null).contains("f91_voice"));
+        assertFalse(shown("3.3.7").contains("f91_voice"));
+        assertFalse(shown("4.0.9").contains("f91_voice"));
+        assertTrue(shown("4.1.1").contains("f91_voice"));
+    }
+
+    @Test
+    public void threeThreeSixShowsEverythingBeforeVoice() throws Exception {
         final Set<String> s = shown("3.3.6-bl");
         for (final String key : keysWithParents().keySet()) {
-            if (!key.equals(F91KeplerModes.PREF_MODES)) {
+            if (!key.equals("f91_voice") && !key.equals(F91KeplerModes.PREF_MODES)) {
                 assertTrue(key + " hidden on 3.3.6", s.contains(key));
             }
         }

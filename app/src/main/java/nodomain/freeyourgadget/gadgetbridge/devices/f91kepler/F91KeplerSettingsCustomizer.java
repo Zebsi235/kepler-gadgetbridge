@@ -124,6 +124,7 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         GATES.put(F91KeplerConstants.PREF_QUIET_TEXT, F91KeplerFirmware.MIN_31);
         GATES.put(F91KeplerConstants.PREF_CATEGORY_FACE_31, F91KeplerFirmware.MIN_31);
         GATES.put(F91KeplerConstants.PREF_CATEGORY_SCREENS_31, F91KeplerFirmware.MIN_31);
+        GATES.put(F91KeplerConstants.PREF_CATEGORY_STOPWATCH_31, F91KeplerFirmware.MIN_31);
         GATES.put(F91KeplerModes.PREF_MODES_31, F91KeplerFirmware.MIN_31);
         // 3.2: the case-back piezo and its Record types
         GATES.put(F91KeplerConstants.PREF_CATEGORY_SOUND_32, F91KeplerFirmware.MIN_32);
@@ -135,6 +136,7 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         GATES.put(F91KeplerConstants.PREF_SECOND_ZONE_ID, F91KeplerFirmware.MIN_SECOND_ZONE);
         GATES.put(F91KeplerConstants.PREF_SECOND_ZONE_NAME, F91KeplerFirmware.MIN_SECOND_ZONE);
         // 3.3.6: UiOptions bit 5, the second date layout
+        GATES.put("f91_voice", F91KeplerFirmware.MIN_VOICE);
         GATES.put(F91KeplerConstants.PREF_DATE_LAYOUT, F91KeplerFirmware.MIN_DATE_LAYOUT);
     }
 
@@ -175,6 +177,7 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         showLive(handler, null);
         enableControls(handler);
         showCounterValues(handler);
+        showLaps(handler);
     }
 
     /**
@@ -197,6 +200,36 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
             name.setSummaryProvider(pref -> counterSummary(pref.getContext(),
                     ((EditTextPreference) pref).getText(), prefs.getInt(valueKey, -1)));
         }
+    }
+
+    /** The stopwatch laps from the last read, latest first, one per line. */
+    private static void showLaps(final DeviceSpecificSettingsHandler handler) {
+        final GBDevice device = handler.getDevice();
+        final Preference pref = handler.findPreference(F91KeplerConstants.PREF_STOPWATCH_LAPS);
+        if (device == null || pref == null) {
+            return;
+        }
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(device.getAddress());
+        pref.setSummary(lapsSummary(pref.getContext(),
+                F91KeplerLaps.load(prefs.getString(F91KeplerConstants.PREF_STOPWATCH_LAPS, null))));
+    }
+
+    static String lapsSummary(final Context context, @Nullable final List<F91KeplerLaps.Lap> laps) {
+        if (laps == null) {
+            return context.getString(R.string.f91_pref_summary_stopwatch_laps_unread);
+        }
+        if (laps.isEmpty()) {
+            return context.getString(R.string.f91_pref_summary_stopwatch_no_laps);
+        }
+        final StringBuilder sb = new StringBuilder();
+        for (final F91KeplerLaps.Lap lap : laps) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(context.getString(R.string.f91_pref_summary_stopwatch_lap, lap.number,
+                    F91KeplerLaps.time(lap.splitMs), F91KeplerLaps.time(lap.totalMs)));
+        }
+        return sb.toString();
     }
 
     static String counterSummary(final Context context, @Nullable final String name, final int value) {
@@ -521,7 +554,16 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         for (final String key : GATES.keySet()) {
             final Preference pref = handler.findPreference(key);
             if (pref != null) {
-                pref.setVisible(isVisible(key, fw));
+                if ("f91_voice".equals(key)) {
+                    pref.setVisible(isVisible(key, fw) && device != null
+                            && nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStore.get(device.getAddress()).visible(device.isInitialized()));
+                    pref.setOnPreferenceClickListener(p -> {
+                        Intent intent = new Intent(handler.getContext(), nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceActivity.class);
+                        intent.putExtra(GBDevice.EXTRA_DEVICE, device);
+                        handler.getContext().startActivity(intent);
+                        return true;
+                    });
+                } else pref.setVisible(isVisible(key, fw));
             }
         }
         for (final String key : KEYS_PRE31) {
@@ -595,11 +637,13 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
             }
         }
         showCounterValues(handler);
-        // Fresh counts while the screen is open; the answer comes back as a device update.
+        showLaps(handler);
+        // Fresh counts and laps while the screen is open; the answers come back as a device update.
         final GBDevice device = handler.getDevice();
         if (device != null && device.isInitialized()
                 && F91KeplerFirmware.has31(device.getFirmwareVersion())) {
             GBApplication.deviceService(device).onReadConfiguration(F91KeplerConstants.READ_COUNTERS);
+            GBApplication.deviceService(device).onReadConfiguration(F91KeplerConstants.READ_LAPS);
         }
         setUpSecondZone(handler);
         final Preference soundTest = handler.findPreference(F91KeplerConstants.PREF_SOUND_TEST);

@@ -88,6 +88,10 @@ public final class F91KeplerBondReceiver extends BroadcastReceiver {
         }
         final int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
         final int previous = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR);
+        if (state == BluetoothDevice.BOND_NONE && previous == BluetoothDevice.BOND_BONDED
+                && nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStore.hasVoice(device.getAddress())) {
+            nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStore.forget(device.getAddress());
+        }
         if (previous != BluetoothDevice.BOND_BONDING || state != BluetoothDevice.BOND_NONE) {
             return;
         }

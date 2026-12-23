@@ -68,9 +68,14 @@ public class WriteAction extends BtLEAction {
     }
 
     /// shared write implementation that can be used without a BtLEAction
+    private static String display(BluetoothGattCharacteristic characteristic, byte[] value) {
+        return characteristic != null && nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice.VoiceStream.COMMAND.equals(characteristic.getUuid())
+                ? "[private]" : GB.hexdump(value);
+    }
+
     public static boolean writeCharacteristic(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value) {
         if (LOG.isDebugEnabled()) {
-            LOG.debug("writing to characteristic: {} >@ {}", characteristic.getUuid(), GB.hexdump(value));
+            LOG.debug("writing to characteristic: {} >@ {}", characteristic.getUuid(), display(characteristic,value));
         }
         return writeCharacteristicImp(gatt, characteristic, value, false);
     }
@@ -117,6 +122,6 @@ public class WriteAction extends BtLEAction {
         BluetoothGattCharacteristic characteristic = getCharacteristic();
         String uuid = characteristic == null ? "(null)" : characteristic.getUuid().toString();
         return getCreationTime() + " " + getClass().getSimpleName() + " " + uuid + " >@ "
-                + GB.hexdump(getValue());
+                + display(characteristic,getValue());
     }
 }
