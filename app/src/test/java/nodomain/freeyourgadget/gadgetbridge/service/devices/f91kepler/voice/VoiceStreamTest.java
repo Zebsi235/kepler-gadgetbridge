@@ -35,13 +35,14 @@ public class VoiceStreamTest {
         assertThrows(IllegalArgumentException.class, () -> command(42,3,1));
     }
 
-    @Test public void answersAreConvertedBeforeTheCut() {
+    @Test public void answersConvertOnlyGreekBeforeTheCut() {
         assertEquals("Geia sou", preview("Γειά σου"));
-        assertEquals("Muesli 🥣", preview("Müsli 🥣"));
+        assertEquals("Müsli 🥣", preview("Müsli 🥣"));
         assertEquals("123456789012345678901234", preview("123456789012345678901234"));
         assertEquals("123456789012345678901...", preview("1234567890123456789012345"));
-        // The watch shows the start of the answer, so readable umlauts matter more than the end.
-        assertEquals("Gruesse fuer Mueller:...", preview("Grüße für Müller: 12 Uhr"));
+        // 12 characters fit the Voice screen: "Mueller: 1000" would show as "Mueller: 100".
+        assertEquals("Müller: 1000", preview("Müller: 1000"));
+        assertEquals("Grüße für Müller: 12 Uhr", preview("Grüße für Müller: 12 Uhr"));
         // 23 Greek letters, but 27 Latin ones.
         assertEquals("Thessaloniki, psychi,...", preview("Θεσσαλονίκη, ψυχή, θέμα"));
     }

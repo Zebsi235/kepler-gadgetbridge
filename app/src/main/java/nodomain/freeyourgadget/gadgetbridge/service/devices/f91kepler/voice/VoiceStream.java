@@ -3,6 +3,7 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.voice;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.UUID;
 import java.util.zip.CRC32;
@@ -53,12 +54,11 @@ public final class VoiceStream {
         return out.array();
     }
 
-    /** An answer as the watch can draw it, at most 24 characters. Converted before the cut. */
+    /** An answer for the watch, at most 24 characters. Greek is converted before the cut. */
     static String preview(String answer) {
-        // The Voice screen draws "?" for anything that is not ASCII, so umlauts are
-        // spelled out as well. true: Voice needs firmware 4.1.0, and from 3.1.14 on
-        // symbols without a look-alike are left to the watch.
-        String text = F91KeplerText.fold(answer, true);
+        // Only Greek, not fold(): the Voice screen shows 12 characters, and spelling
+        // out umlauts would push digits off it.
+        String text = F91KeplerText.greekToLatin(Normalizer.normalize(answer, Normalizer.Form.NFC));
         return text.codePointCount(0, text.length()) <= 24 ? text
                 : text.substring(0, text.offsetByCodePoints(0, 21)) + "...";
     }
