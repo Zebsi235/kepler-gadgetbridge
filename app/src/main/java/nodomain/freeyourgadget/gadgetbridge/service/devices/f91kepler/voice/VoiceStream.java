@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.CRC32;
 
 import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.F91KeplerText;
@@ -54,11 +56,21 @@ public final class VoiceStream {
         return out.array();
     }
 
+    /** A Greek letter and the accents typed after it. */
+    private static final Pattern GREEK_WITH_ACCENTS =
+            Pattern.compile("[\\u0370-\\u03FF\\u1F00-\\u1FFF][\\u0300-\\u036F]+");
+
     /** An answer for the watch, at most 24 characters. Greek is converted before the cut. */
     static String preview(String answer) {
-        // Only Greek, not fold(): the Voice screen shows 12 characters, and spelling
-        // out umlauts would push digits off it.
-        String text = F91KeplerText.greekToLatin(Normalizer.normalize(answer, Normalizer.Form.NFC));
+        // Only Greek is touched: the Voice screen shows 12 characters, and anything that
+        // gets longer (fold() spells out umlauts, NFC splits some Hindi letters) would
+        // push digits off it.
+        Matcher greek = GREEK_WITH_ACCENTS.matcher(answer);
+        StringBuffer composed = new StringBuffer();
+        while (greek.find()) {
+            greek.appendReplacement(composed, Normalizer.normalize(greek.group(), Normalizer.Form.NFC));
+        }
+        String text = F91KeplerText.greekToLatin(greek.appendTail(composed).toString());
         return text.codePointCount(0, text.length()) <= 24 ? text
                 : text.substring(0, text.offsetByCodePoints(0, 21)) + "...";
     }

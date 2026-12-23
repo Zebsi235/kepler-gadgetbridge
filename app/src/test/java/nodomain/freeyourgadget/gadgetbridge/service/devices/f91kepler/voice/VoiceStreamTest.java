@@ -47,6 +47,17 @@ public class VoiceStreamTest {
         assertEquals("Thessaloniki, psychi,...", preview("Θεσσαλονίκη, ψυχή, θέμα"));
     }
 
+    // Escapes, so that an editor can't compose the letters.
+    @Test public void answersComposeOnlyGreek() {
+        // NFC would make the first letter two characters and push out the last digit.
+        String hindi = "\u095E\u094B\u0928: 1234567";
+        assertEquals(hindi, preview(hindi));
+        String umlaut = "Mu\u0308ller: 1000";
+        assertEquals(umlaut, preview(umlaut));
+        assertEquals("Geia sou", preview("Γεια\u0301 σου"));
+        assertEquals("oy oy", preview("ου\u0308 ο\u0301υ"));
+    }
+
     @Test public void cancelIsBoundToOneSession() {
         byte[] c = {1,CANCEL,42,0,0,0,1};
         assertTrue(isCancel(c,42));
