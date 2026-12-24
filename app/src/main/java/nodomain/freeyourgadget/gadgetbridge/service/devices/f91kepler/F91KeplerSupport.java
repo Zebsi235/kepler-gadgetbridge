@@ -2303,12 +2303,14 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (rangAt == 0L || since >= RANG_WINDOW_MS) {
             return ringing;
         }
+        final F91KeplerAlarmsOnWatch onWatch = alarmsOnWatch();
         for (final Alarm a : alarms) {
             if (a != null && (F91KeplerProtocol.ringingOneShot(a.getEnabled(), a.getUnused(), a.getHour(),
                                                                a.getMinute(), a.getRepetition(), rangHm, since)
                     || F91KeplerProtocol.ringingOneShot(a.getEnabled(), a.getUnused(), a.getHour(),
                                                         a.getMinute(), a.getRepetition(), rangHmLate, since))) {
                 ringing.add(a.getPosition());
+                onWatch.rang(a);
             }
         }
         if (ringing.isEmpty()) {
@@ -2351,6 +2353,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         addAlarmSlots(builder, alarms, java.util.Collections.emptySet());
     }
 
+    private F91KeplerAlarmsOnWatch alarmsOnWatch() {
+        return new F91KeplerAlarmsOnWatch(
+                GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()));
+    }
+
     /** {@code forceOff}: positions written off whatever the list says. */
     private void addAlarmSlots(final TransactionBuilder builder, final List<? extends Alarm> alarms,
                                final Set<Integer> forceOff) {
@@ -2360,7 +2367,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 bySlot[a.getPosition()] = a;
             }
         }
+        final F91KeplerAlarmsOnWatch onWatch = alarmsOnWatch();
         for (int i = 0; i < bySlot.length; i++) {
+            final int index = i;
             final Alarm a = bySlot[i];
             final boolean on = a != null && a.getEnabled() && !a.getUnused() && !forceOff.contains(i);
             final byte[] slot = a == null
@@ -2368,6 +2377,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                     : F91KeplerProtocol.alarmSlot(on, a.getHour(), a.getMinute(), a.getRepetition());
             builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
                           F91KeplerProtocol.record(F91KeplerConstants.REC_ALARM, i, slot));
+            // Runs only once the watch took the write above: a refused write or
+            // a dropped link ends the transaction before it.
+            builder.run(() -> onWatch.accepted(index, slot));
         }
         builder.write(F91KeplerConstants.UUID_CHAR_ALARM_ENABLED, F91KeplerProtocol.alarmEnabled(false));
         builder.write(F91KeplerConstants.UUID_CHAR_ALARM_TIME, F91KeplerProtocol.alarmTime(0L));
@@ -2380,7 +2392,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      * connect path); otherwise only reconcile (after the watch rang one).
      * {@code afterRing}: started by an alarm alert, see {@link #finishAlarmRead}.
      */
-    private void readAlarmSlots(final boolean thenWrite, final boolean afterRing) {
+    void readAlarmSlots(final boolean thenWrite, final boolean afterRing) {
         java.util.Arrays.fill(alarmReadSlots, null);
         alarmReadWrite = thenWrite;
         alarmReadAfterRing = afterRing;
@@ -2467,11 +2479,14 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     /**
      * One-shots the watch has rung are switched off in the app too; how many.
+     * One switched on in the app but not sent yet looks the same on the watch:
+     * it is left on ({@link F91KeplerAlarmsOnWatch}).
      * {@code hm}, {@code hmLate}: only alarms set to one of these minutes, or
      * any when both are -1.
      */
     private int reconcileOneShots(final int hm, final int hmLate) {
         int changed = 0;
+        final F91KeplerAlarmsOnWatch onWatch = alarmsOnWatch();
         for (final nodomain.freeyourgadget.gadgetbridge.entities.Alarm a : DBHelper.getAlarms(getDevice())) {
             final int pos = a.getPosition();
             final int aHm = a.getHour() * 60 + a.getMinute();
@@ -2481,8 +2496,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             }
             if (F91KeplerProtocol.watchRangOneShot(a.getEnabled(), a.getUnused(), a.getHour(),
                                                    a.getMinute(), a.getRepetition(),
-                                                   alarmReadSlots[pos])) {
+                                                   alarmReadSlots[pos])
+                    && onWatch.holds(a)) {
                 LOG.info("F91 one-shot alarm {} rang on the watch, switching it off", pos);
+                onWatch.rang(a);
                 a.setEnabled(false);
                 DBHelper.store(a);
                 changed++;
