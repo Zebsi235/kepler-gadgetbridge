@@ -25,6 +25,7 @@ import org.junit.Test;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.Queue;
@@ -125,6 +126,7 @@ public class F91KeplerSoundSwitchTest extends TestBase {
         int chimeTone = TONE_CHIME_DEFAULT;
         int alarmSlotsRead;
         int rejectSlot = -1;
+        byte[] refusedSelect;   // Android does not even start this one: no callback
 
         RetryLink() {
             when(getDevice().isInitialized()).thenReturn(true);
@@ -133,7 +135,7 @@ public class F91KeplerSoundSwitchTest extends TestBase {
             when(gatt.writeCharacteristic(record)).thenAnswer(call -> {
                 final byte[] frame = record.getValue();
                 if (frame.length == 2) {
-                    return true; // Select for the following read.
+                    return !Arrays.equals(frame, refusedSelect); // Select for the following read.
                 }
                 if (frame[1] == rejectSlot) {
                     return false;
@@ -194,6 +196,76 @@ public class F91KeplerSoundSwitchTest extends TestBase {
             }
             return true;
         }
+
+        /** As the Bluetooth queue does: a refused action ends only its own transaction. */
+        void runAll() {
+            while (!queued.isEmpty()) {
+                runQueued();
+            }
+        }
+
+        /** The watch rings an alarm, which starts a slot read. Runs it up to the first answer. */
+        Iterator<BtLEAction> startAlarmSlotRead() {
+            final DeviceCoordinator coordinator = mock(DeviceCoordinator.class);
+            when(getDevice().getDeviceCoordinator()).thenReturn(coordinator);
+            GBApplication.getDeviceSpecificSharedPrefs(WATCH).edit().putBoolean(PREF_ALERT_ALARM, false).apply();
+            final BluetoothGattCharacteristic alert = new BluetoothGattCharacteristic(UUID_CHAR_ALERT_EVENT,
+                    BluetoothGattCharacteristic.PROPERTY_NOTIFY, 0);
+            onCharacteristicChanged(gatt, alert, new byte[]{ALERT_EVENT_ALARM});
+            final Iterator<BtLEAction> slots = queued.remove().getTransaction().getActions().iterator();
+            while (alarmSlotsRead == 0) {
+                assertTrue(slots.next().run(gatt));
+            }
+            return slots;
+        }
+    }
+
+    @Test
+    public void retrySendsMuteAndSnoozeAfterARefusedAlarmSlotRead() {
+        final RetryLink link = new RetryLink();
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(WATCH);
+        final Iterator<BtLEAction> slots = link.startAlarmSlotRead();
+        prefs.edit().putBoolean(MUTE.key, true).putString(PREF_SOUND_SNOOZE, "15").apply();
+        link.onSendConfiguration(MUTE.key);
+        link.onSendConfiguration(PREF_SOUND_SNOOZE);
+        link.refusedSelect = F91KeplerProtocol.record(REC_ALARM, 1, new byte[0]);
+        boolean started = true;
+        while (started && slots.hasNext()) {
+            started = slots.next().run(link.gatt);
+        }
+        assertFalse(started);
+        assertEquals(1, link.alarmSlotsRead);
+        link.runAll();
+
+        link.onSendConfiguration(PREF_TRANSFER_RETRY_PREFIX + "SOUNDS");
+        link.runAll();
+        assertArrayEquals(new byte[]{REC_SOUND_CFG, 0, 3, 1, 21, 30, 7, 45}, link.soundConfig);
+        assertArrayEquals(new byte[]{15, 15, 15, 15, 15}, link.snoozes);
+        assertTrue(F91KeplerSoundSwitch.pendingKeys(prefs).isEmpty());
+        assertFalse(prefs.getBoolean(PREF_SOUND_SNOOZE_DIRTY, false));
+    }
+
+    @Test
+    public void aRefusedSoundReadDoesNotHoldBackAnEditMadeDuringAnAlarmSlotRead() {
+        final RetryLink link = new RetryLink();
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(WATCH);
+        prefs.edit().putBoolean(MUTE.key, true).apply();
+        link.refusedSelect = F91KeplerProtocol.record(REC_SOUND_CFG, 0, new byte[0]);
+        link.onSendConfiguration(MUTE.key);
+        assertFalse(link.runQueued());
+        link.refusedSelect = null;
+        link.onSendConfiguration(MUTE.key);
+        link.runAll();
+        assertArrayEquals(new byte[]{REC_SOUND_CFG, 0, 3, 1, 21, 30, 7, 45}, link.soundConfig);
+
+        final Iterator<BtLEAction> slots = link.startAlarmSlotRead();
+        prefs.edit().putBoolean(MUTE.key, false).apply();
+        link.onSendConfiguration(MUTE.key);
+        slots.forEachRemaining(action -> assertTrue(action.run(link.gatt)));
+        assertEquals(5, link.alarmSlotsRead);
+        link.runAll();
+        assertArrayEquals(F91KeplerProtocol.record(REC_SOUND_CFG, 0, CONFIG), link.soundConfig);
+        assertTrue(F91KeplerSoundSwitch.pendingKeys(prefs).isEmpty());
     }
 
     @Test
@@ -217,11 +289,9 @@ public class F91KeplerSoundSwitchTest extends TestBase {
     public void retryDuringAlarmSlotReadWritesTheHourlyChimeAndPreservesSnoozes() {
         final RetryLink link = new RetryLink();
         ReflectionHelpers.setField(link, "connectedFw", "3.3.0");
-        final DeviceCoordinator coordinator = mock(DeviceCoordinator.class);
-        when(link.getDevice().getDeviceCoordinator()).thenReturn(coordinator);
         final byte[] original = link.snoozes.clone();
         final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(WATCH);
-        prefs.edit().putString(PREF_SOUND_CHIME_TONE, "5").putBoolean(PREF_ALERT_ALARM, false).apply();
+        prefs.edit().putString(PREF_SOUND_CHIME_TONE, "5").apply();
         link.onSendConfiguration(PREF_SOUND_CHIME_TONE);
         link.rejectSlot = EVENT_HOURLY_CHIME;
         assertFalse(link.runQueued());
@@ -230,13 +300,7 @@ public class F91KeplerSoundSwitchTest extends TestBase {
 
         link.rejectSlot = -1;
         assertTrue(link.runQueued()); // Play the preview from the original edit.
-        final BluetoothGattCharacteristic alert = new BluetoothGattCharacteristic(UUID_CHAR_ALERT_EVENT,
-                BluetoothGattCharacteristic.PROPERTY_NOTIFY, 0);
-        link.onCharacteristicChanged(link.gatt, alert, new byte[]{ALERT_EVENT_ALARM});
-        final Iterator<BtLEAction> slots = link.queued.remove().getTransaction().getActions().iterator();
-        while (link.alarmSlotsRead == 0) {
-            assertTrue(slots.next().run(link.gatt));
-        }
+        final Iterator<BtLEAction> slots = link.startAlarmSlotRead();
         link.onSendConfiguration(PREF_TRANSFER_RETRY_PREFIX + "SOUNDS");
         slots.forEachRemaining(action -> assertTrue(action.run(link.gatt)));
         assertEquals(5, link.alarmSlotsRead);

@@ -32,6 +32,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import android.app.Notification;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
@@ -39,12 +40,19 @@ import android.service.notification.StatusBarNotification;
 
 import org.junit.Test;
 import org.mockito.MockedStatic;
+import org.robolectric.Robolectric;
+import org.robolectric.android.controller.ServiceController;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowSystemClock;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.time.Duration;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
@@ -55,7 +63,9 @@ import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.NotificationListener;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.model.DeviceService;
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
+import nodomain.freeyourgadget.gadgetbridge.service.DeviceCommunicationService;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BtLEAction;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.amazfitbip.AmazfitBipSupport;
@@ -156,6 +166,106 @@ public class F91KeplerReconnectTest extends TestBase {
             verifyEmpty(dismissedWrites);
             afterDismissal.dispose();
         }
+    }
+
+    /** The real listener, with a phone shade the test controls. */
+    public static class PhoneListener extends NotificationListener {
+        final List<StatusBarNotification> shade = new ArrayList<>();
+        private long postTime = 1_000_000L;
+
+        @Override
+        public StatusBarNotification[] getActiveNotifications() {
+            return shade.toArray(new StatusBarNotification[0]);
+        }
+
+        StatusBarNotification post(final String key, final String sender) {
+            postTime += 1000;
+            final Notification notification = new Notification.Builder(GBApplication.getContext())
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(sender)
+                    .setContentText("Hello")
+                    .setWhen(postTime)
+                    .build();
+            final StatusBarNotification posted = mock(StatusBarNotification.class);
+            when(posted.getKey()).thenReturn(key);
+            when(posted.getPostTime()).thenReturn(postTime);
+            when(posted.getPackageName()).thenReturn("org.example.chat");
+            when(posted.getNotification()).thenReturn(notification);
+            shade.add(posted);
+            onNotificationPosted(posted);
+            return posted;
+        }
+
+        void dismiss(final StatusBarNotification shown) {
+            shade.remove(shown);
+            onNotificationRemoved(shown);
+        }
+    }
+
+    private interface PhoneSteps {
+        void run(PhoneListener phone, StatusBarNotification sam);
+    }
+
+    /** Sam's message reaches the watch, the steps run while the watch is away, then it reconnects. */
+    private TransactionBuilder reconnectAfter(final PhoneSteps whileAway) {
+        GBApplication.getPrefs().getPreferences().edit()
+                .putBoolean("notifications_generic_whenscreenon", true).commit();
+        final DeviceService before = GBApplication.deviceService();
+        final List<NotificationSpec> forwarded = new ArrayList<>();
+        final DeviceService devices = mock(DeviceService.class);
+        doAnswer(call -> forwarded.add(call.getArgument(0))).when(devices).onNotification(any());
+        ReflectionHelpers.setStaticField(GBApplication.class, "deviceService", devices);
+        final ServiceController<PhoneListener> service = Robolectric.buildService(PhoneListener.class).create();
+        try (MockedStatic<DeviceCommunicationService> running = mockStatic(DeviceCommunicationService.class)) {
+            running.when(() -> DeviceCommunicationService.isRunning(any())).thenReturn(true);
+            final PhoneListener phone = service.get();
+            final StatusBarNotification sam = phone.post("chat-key", "Sam");
+            assertEquals(1, forwarded.size());
+            final F91KeplerSupport first = connect("watch-a", mock(TransactionBuilder.class));
+            first.onNotification(forwarded.get(0));
+            first.dispose();
+
+            whileAway.run(phone, sam);
+
+            final TransactionBuilder writes = mock(TransactionBuilder.class);
+            final F91KeplerSupport reconnected = connect("watch-a", writes);
+            reconnected.restoreNotifications(writes);
+            reconnected.dispose();
+            return writes;
+        } finally {
+            service.destroy();
+            ReflectionHelpers.setStaticField(GBApplication.class, "deviceService", before);
+        }
+    }
+
+    @Test
+    public void anOpenMessageSurvives128NewerNotifications() {
+        final TransactionBuilder writes = reconnectAfter((phone, sam) -> {
+            StatusBarNotification newest = null;
+            for (int i = 0; i < 128; i++) {
+                newest = phone.post("other-" + i, "Other");
+            }
+            phone.dismiss(newest);
+        });
+        verify(writes).write(UUID_CHAR_NOTIFICATION_BAR, (byte) BIT_TEXT);
+        verify(writes).write(UUID_CHAR_NOTIFICATION_ENTRY, F91KeplerProtocol.notificationEntry(0, 1, "", "Sam"));
+    }
+
+    @Test
+    public void aDismissedMessageStaysGoneWhenTheAppUsesItsKeyForAnotherSender() {
+        final TransactionBuilder writes = reconnectAfter((phone, sam) -> {
+            final LocalTime now = LocalTime.now();
+            final DateTimeFormatter time = DateTimeFormatter.ofPattern("HH:mm");
+            GBApplication.getPrefs().getPreferences().edit()
+                    .putBoolean("notification_times_enabled", true)
+                    .putString("notification_times_start", now.plusHours(2).format(time))
+                    .putString("notification_times_end", now.plusHours(3).format(time)).commit();
+            phone.dismiss(sam);   // outside the notification times: the listener tells no watch
+            GBApplication.getPrefs().getPreferences().edit()
+                    .putBoolean("notification_times_enabled", false).commit();
+            phone.post(sam.getKey(), "Lee");
+        });
+        verifyEmpty(writes);
     }
 
     /** Runs the real connect setup and keeps the last value written to each notification characteristic. */
