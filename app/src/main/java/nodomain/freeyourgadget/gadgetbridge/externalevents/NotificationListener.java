@@ -200,27 +200,25 @@ public class NotificationListener extends NotificationListenerService {
     // The ids this listener posted lately, active or not, so a device can tell
     // them from notifications of other sources (SMS, intents, the debug screen).
     private static final int POSTED_IDS_MAX = 256;
-    private static final HashMap<Integer, Integer> notificationsPosted = new java.util.LinkedHashMap<>();
-    private static int listenerRun;   // stored per posted id; bumped when the active list is lost
+    private static final Set<Integer> notificationsPosted = new java.util.LinkedHashSet<>();
+    // The first id the running listener posted, null while there is none. Ids only count up.
+    private static volatile Integer firstPostedId;
     private static volatile NotificationListener running;
 
     /** Whether this listener posted the notification with this id (recently). */
     public static boolean isPostedNotification(final int id) {
         synchronized (notificationsPosted) {
-            return notificationsPosted.containsKey(id);
+            return notificationsPosted.contains(id);
         }
     }
 
-    /** Whether the running listener posted it, so isNotificationActive vouches for it. */
+    /**
+     * Whether the running listener posted it, so isNotificationActive vouches for it, however
+     * long ago that was. Only for the id of a listener notification.
+     */
     public static boolean isPostedByRunningListener(final int id) {
-        synchronized (notificationsActive) {
-            if (notificationsActive.containsKey(id)) {   // may be older than the ids kept below
-                return true;
-            }
-        }
-        synchronized (notificationsPosted) {
-            return Integer.valueOf(listenerRun).equals(notificationsPosted.get(id));
-        }
+        final Integer first = firstPostedId;
+        return first != null && id - first >= 0;
     }
 
     @Nullable
@@ -427,9 +425,7 @@ public class NotificationListener extends NotificationListenerService {
         unregisterReceiver(mExportedReceiver);
         notificationStack.clear();
         running = null;
-        synchronized (notificationsPosted) {
-            listenerRun++;   // before the clear, so no id counts as vouched-for but inactive
-        }
+        firstPostedId = null;   // before the clear, so no id counts as vouched-for but inactive
         synchronized (notificationsActive) {
             notificationsActive.clear();
         }
@@ -727,10 +723,13 @@ public class NotificationListener extends NotificationListenerService {
         synchronized (notificationsActive) {
             notificationsActive.put(notificationSpec.getId(), new Posting(sbn.getKey(), sbn.getPostTime()));
         }
+        if (firstPostedId == null) {
+            firstPostedId = notificationSpec.getId();
+        }
         synchronized (notificationsPosted) {
-            notificationsPosted.put(notificationSpec.getId(), listenerRun);
+            notificationsPosted.add(notificationSpec.getId());
             if (notificationsPosted.size() > POSTED_IDS_MAX) {
-                notificationsPosted.remove(notificationsPosted.keySet().iterator().next());   // oldest
+                notificationsPosted.remove(notificationsPosted.iterator().next());   // oldest
             }
         }
         // NOTE for future developers: this call goes to implementations of DeviceService.onNotification(NotificationSpec), like in GBDeviceService
@@ -1126,16 +1125,17 @@ public class NotificationListener extends NotificationListenerService {
 
         if (shouldIgnoreNotification(sbn, true, false, settings, appConfig)) return;
 
-        // Post times of all currently active notifications
-        final Set<Long> activePostTimes = new HashSet<>();
+        // Post times of all currently active notifications, by key: two can share a millisecond
+        final Map<String, Long> activePostTimes = new HashMap<>();
         for (StatusBarNotification notification : getActiveNotifications()) {
-            activePostTimes.add(notification.getPostTime());
+            activePostTimes.put(notification.getKey(), notification.getPostTime());
         }
 
         // Build list of notifications that aren't active anymore
         ArrayList<Integer> notificationsToRemove = new ArrayList<>();
         for (final Map.Entry<Integer, Posting> entry : notificationsActive.entrySet()) {   // unlocked: only this (main) thread changes it
-            if (!activePostTimes.contains(entry.getValue().postTime)) {
+            final Posting posting = entry.getValue();
+            if (posting.removed || !Long.valueOf(posting.postTime).equals(activePostTimes.get(posting.key))) {
                 final int notificationId = entry.getKey();
                 notificationsToRemove.add(notificationId);
                 deleteNotificationPicture(notificationId);

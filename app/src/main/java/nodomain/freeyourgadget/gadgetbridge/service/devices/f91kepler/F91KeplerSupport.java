@@ -695,7 +695,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     /**
      * End every record read still "on the air". Only called from inside a transaction, before
      * its own read: transactions run one at a time, so such a read was dropped without a
-     * callback (Android refused it locally). It ends as if the watch had refused it.
+     * callback (Android refused it locally). The changes that waited for it go out now.
      */
     private void retireUnansweredReads() {
         endPendingReads();
@@ -713,6 +713,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         final int round = alarmReadRoundOnAir;
         alarmReadRoundOnAir = 0;
         if (round != 0 && round == alarmReadRound) {   // else a newer slot read is queued and ends it
+            // Not all slots are known, so one may have rung while away: writing the app's list
+            // could switch it on again. The next connect reads them and writes.
+            alarmReadWrite = false;
             finishAlarmRead(false);
         }
     }
