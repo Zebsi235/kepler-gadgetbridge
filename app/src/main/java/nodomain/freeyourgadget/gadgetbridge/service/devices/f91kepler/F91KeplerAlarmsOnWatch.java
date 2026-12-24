@@ -27,7 +27,9 @@ import nodomain.freeyourgadget.gadgetbridge.model.Alarm;
  *
  * <p>A one-shot that is off on the watch and on in the app has either rung, or
  * was switched on in the app and not sent yet. It rang only if the app's alarm
- * is still what the watch accepted.
+ * is still what the watch accepted. Every change to the alarm forgets the
+ * record ({@link nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerAlarms#onStore}),
+ * so switching a rung alarm off and on again also counts as a change.
  */
 final class F91KeplerAlarmsOnWatch {
     private static final int UNKNOWN = -1;
@@ -40,24 +42,16 @@ final class F91KeplerAlarmsOnWatch {
 
     /** The watch took this {@link F91KeplerProtocol#alarmSlot} payload. */
     void accepted(final int slot, final byte[] payload) {
-        prefs.edit().putInt(key(slot), pack(payload)).apply();
-    }
-
-    /** The watch rang this one-shot and switched it off: switching it on again is a change. */
-    void rang(final Alarm alarm) {
-        accepted(alarm.getPosition(), F91KeplerProtocol.alarmSlot(
-                false, alarm.getHour(), alarm.getMinute(), alarm.getRepetition()));
+        prefs.edit().putInt(F91KeplerConstants.PREF_ALARM_ON_WATCH_PREFIX + slot, pack(payload)).apply();
     }
 
     /** The app's alarm is unchanged since the watch accepted it; false if nothing is known. */
     boolean holds(final Alarm alarm) {
-        return prefs.getInt(key(alarm.getPosition()), UNKNOWN) == pack(F91KeplerProtocol.alarmSlot(
+        final int accepted = prefs.getInt(
+                F91KeplerConstants.PREF_ALARM_ON_WATCH_PREFIX + alarm.getPosition(), UNKNOWN);
+        return accepted == pack(F91KeplerProtocol.alarmSlot(
                 alarm.getEnabled() && !alarm.getUnused(),
                 alarm.getHour(), alarm.getMinute(), alarm.getRepetition()));
-    }
-
-    private static String key(final int slot) {
-        return F91KeplerConstants.PREF_ALARM_ON_WATCH_PREFIX + slot;
     }
 
     /** The four payload bytes as one number; never negative, the first is 0 or 1. */
