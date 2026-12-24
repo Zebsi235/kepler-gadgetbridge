@@ -29,7 +29,9 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import android.app.Notification;
@@ -39,6 +41,7 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.service.notification.StatusBarNotification;
 
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.robolectric.Robolectric;
 import org.robolectric.android.controller.ServiceController;
@@ -59,6 +62,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.devices.DeviceManager;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.NotificationListener;
@@ -171,7 +175,7 @@ public class F91KeplerReconnectTest extends TestBase {
     /** The real listener, with a phone shade the test controls. */
     public static class PhoneListener extends NotificationListener {
         final List<StatusBarNotification> shade = new ArrayList<>();
-        private long postTime = 1_000_000L;
+        private long clock = 1_000_000L;
 
         @Override
         public StatusBarNotification[] getActiveNotifications() {
@@ -179,12 +183,16 @@ public class F91KeplerReconnectTest extends TestBase {
         }
 
         StatusBarNotification post(final String key, final String sender) {
-            postTime += 1000;
+            return post(key, sender, clock + 1000);
+        }
+
+        StatusBarNotification post(final String key, final String sender, final long postTime) {
+            clock += 1000;
             final Notification notification = new Notification.Builder(GBApplication.getContext())
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentTitle(sender)
                     .setContentText("Hello")
-                    .setWhen(postTime)
+                    .setWhen(clock)
                     .build();
             final StatusBarNotification posted = mock(StatusBarNotification.class);
             when(posted.getKey()).thenReturn(key);
@@ -266,6 +274,44 @@ public class F91KeplerReconnectTest extends TestBase {
             phone.post(sam.getKey(), "Lee");
         });
         verifyEmpty(writes);
+    }
+
+    @Test
+    public void aDismissedMessageStaysGoneAfterItsKeyWasReusedAnd255MoreCameAndWent() {
+        final TransactionBuilder writes = reconnectAfter((phone, sam) -> {
+            phone.dismiss(sam);
+            phone.post(sam.getKey(), "Lee");
+            for (int i = 0; i < 255; i++) {
+                phone.dismiss(phone.post("other-" + i, "Other"));
+            }
+        });
+        verifyEmpty(writes);
+    }
+
+    @Test
+    public void aConnectedWatchIsToldOfADismissalEvenIfAnotherWasPostedInTheSameMillisecond() {
+        reconnectAfter((phone, sam) -> {
+            final GBDevice connected = mock(GBDevice.class);
+            when(connected.getAddress()).thenReturn("watch-b");
+            when(connected.isInitialized()).thenReturn(true);
+            final DeviceService devices = GBApplication.deviceService();
+            final DeviceService toConnected = mock(DeviceService.class);
+            when(devices.forDevice(connected)).thenReturn(toConnected);
+            final DeviceManager manager = GBApplication.app().getDeviceManager();
+            final List<GBDevice> before = manager.getSelectedDevices();
+            ReflectionHelpers.setField(manager, "selectedDevices", List.of(connected));
+            try {
+                phone.post("open", "Ann", 5_000_000L);
+                final StatusBarNotification dismissed = phone.post("dismissed", "Bob", 5_000_000L);
+                final ArgumentCaptor<NotificationSpec> specs = ArgumentCaptor.forClass(NotificationSpec.class);
+                verify(devices, times(3)).onNotification(specs.capture());
+                phone.dismiss(dismissed);
+                verify(toConnected).onDeleteNotification(specs.getValue().getId());
+                verifyNoMoreInteractions(toConnected);
+            } finally {
+                ReflectionHelpers.setField(manager, "selectedDevices", before);
+            }
+        });
     }
 
     /** Runs the real connect setup and keeps the last value written to each notification characteristic. */

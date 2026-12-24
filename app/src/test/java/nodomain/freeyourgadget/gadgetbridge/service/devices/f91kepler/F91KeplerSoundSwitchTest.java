@@ -33,9 +33,13 @@ import java.util.Set;
 import java.util.UUID;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.database.DBHelper;
 import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerAlarms;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerSoundSwitch;
+import nodomain.freeyourgadget.gadgetbridge.entities.Alarm;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BtLEAction;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.test.TestBase;
@@ -125,6 +129,7 @@ public class F91KeplerSoundSwitchTest extends TestBase {
         byte[] soundConfig = F91KeplerProtocol.record(REC_SOUND_CFG, 0, CONFIG);
         int chimeTone = TONE_CHIME_DEFAULT;
         int alarmSlotsRead;
+        int alarmSlotsWritten;
         int rejectSlot = -1;
         byte[] refusedSelect;   // Android does not even start this one: no callback
 
@@ -139,6 +144,10 @@ public class F91KeplerSoundSwitchTest extends TestBase {
                 }
                 if (frame[1] == rejectSlot) {
                     return false;
+                }
+                if (frame[0] == REC_ALARM) {
+                    alarmSlotsWritten++;
+                    return true;
                 }
                 if (frame[0] == REC_SOUND_CFG) {
                     soundConfig = frame.clone();
@@ -243,6 +252,37 @@ public class F91KeplerSoundSwitchTest extends TestBase {
         assertArrayEquals(new byte[]{15, 15, 15, 15, 15}, link.snoozes);
         assertTrue(F91KeplerSoundSwitch.pendingKeys(prefs).isEmpty());
         assertFalse(prefs.getBoolean(PREF_SOUND_SNOOZE_DIRTY, false));
+    }
+
+    /** The watch may have rung a one-time alarm while away: only a full read can tell. */
+    @Test
+    public void aRefusedAlarmSlotReadOnConnectWritesNoAlarms() {
+        final GBDevice device = new GBDevice(WATCH, "F91 Kepler", null, null, DeviceType.F91_KEPLER);
+        device.setState(GBDevice.State.INITIALIZED);
+        final Alarm once = F91KeplerAlarms.create(DBHelper.getDevice(device, daoSession).getId(),
+                DBHelper.getUser(daoSession).getId(), 0);
+        once.setEnabled(true);
+        once.setRepetition(Alarm.ALARM_ONCE);
+        DBHelper.store(once);
+
+        final RetryLink refused = new RetryLink();
+        refused.setContext(device, mock(BluetoothAdapter.class), app);
+        refused.refusedSelect = F91KeplerProtocol.record(REC_ALARM, 1, new byte[0]);
+        readAlarmSlotsOnConnect(refused);
+        assertEquals(1, refused.alarmSlotsRead);
+        assertEquals(0, refused.alarmSlotsWritten);
+
+        final RetryLink answered = new RetryLink();
+        answered.setContext(device, mock(BluetoothAdapter.class), app);
+        readAlarmSlotsOnConnect(answered);
+        assertEquals(5, answered.alarmSlotsWritten);
+    }
+
+    private static void readAlarmSlotsOnConnect(final RetryLink link) {
+        ReflectionHelpers.callInstanceMethod(F91KeplerSupport.class, link, "readAlarmSlots",
+                ReflectionHelpers.ClassParameter.from(boolean.class, true),
+                ReflectionHelpers.ClassParameter.from(boolean.class, false));
+        link.runAll();
     }
 
     @Test
