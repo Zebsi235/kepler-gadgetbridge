@@ -54,6 +54,12 @@ final class F91KeplerAlarmsOnWatch {
                 alarm.getHour(), alarm.getMinute(), alarm.getRepetition()));
     }
 
+    /** The watch holds a one-shot that is on for this minute of the day. */
+    boolean holdsOneShotAt(final int slot, final int hm) {
+        return prefs.getInt(F91KeplerConstants.PREF_ALARM_ON_WATCH_PREFIX + slot, UNKNOWN)
+                == pack(F91KeplerProtocol.alarmSlot(true, hm / 60, hm % 60, Alarm.ALARM_ONCE));
+    }
+
     /** The four payload bytes as one number; never negative, the first is 0 or 1. */
     private static int pack(final byte[] payload) {
         return payload[0] << 24 | payload[1] << 16 | payload[2] << 8 | payload[3];

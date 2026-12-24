@@ -42,6 +42,7 @@ import org.robolectric.util.ReflectionHelpers;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Queue;
 import java.util.UUID;
 
@@ -71,7 +72,7 @@ public class F91KeplerAlarmAwayTest extends TestBase {
         final byte[][] slots = new byte[ALARM_SLOTS_31][4];
 
         Watch(final String address) {
-            device = new GBDevice(address, "F91 Kepler", null, null, DeviceType.F91KEPLER);
+            device = new GBDevice(address, "F91 Kepler", null, null, DeviceType.F91_KEPLER);
             device.setFirmwareVersion(FIRMWARE);
             device.setState(GBDevice.State.INITIALIZED);
             final long deviceId = DBHelper.getDevice(device, daoSession).getId();
@@ -95,13 +96,6 @@ public class F91KeplerAlarmAwayTest extends TestBase {
 
         void switchInApp(final boolean on) {
             setInApp(on, 6, 30);
-        }
-
-        /** The watch holds the alarm for this minute of the day. */
-        void accepted(final boolean on, final int hm) {
-            slots[SLOT] = F91KeplerProtocol.alarmSlot(on, hm / 60, hm % 60, 0);
-            new F91KeplerAlarmsOnWatch(GBApplication.getDeviceSpecificSharedPrefs(device.getAddress()))
-                    .accepted(SLOT, slots[SLOT]);
         }
 
         /** A one-shot switches itself off as it fires. */
@@ -178,13 +172,12 @@ public class F91KeplerAlarmAwayTest extends TestBase {
             return true;
         }
 
-        /** The watch reports that an alarm rings; returns the minute of the day the app noted. */
-        int alert() {
+        /** The watch reports that an alarm rings. */
+        void alert() {
             GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()).edit()
                     .putBoolean(PREF_ALERT_ALARM, false).apply();
             onCharacteristicChanged(gatt, new BluetoothGattCharacteristic(UUID_CHAR_ALERT_EVENT,
                     BluetoothGattCharacteristic.PROPERTY_NOTIFY, 0), new byte[]{ALERT_EVENT_ALARM});
-            return ReflectionHelpers.<Integer>getField(this, "alarmRangHm");
         }
 
         void leaveAlarmScreen() {
@@ -270,55 +263,84 @@ public class F91KeplerAlarmAwayTest extends TestBase {
         assertAlarm(false, watch);
     }
 
+    /** A one-shot set to the current minute, taken by the watch, that rings now. */
+    private Link ringNow(final int hm) {
+        watch.setInApp(true, hm / 60, hm % 60);
+        final Link link = watch.connect();
+        watch.ring();
+        link.alert();
+        return link;
+    }
+
+    /** The current minute of the day; it does not end before the test is over. */
+    private static int thisMinute() throws InterruptedException {
+        while (Calendar.getInstance().get(Calendar.SECOND) >= 55) {
+            Thread.sleep(100);
+        }
+        final Calendar now = Calendar.getInstance();
+        return now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+    }
+
+    private void assertSwitched(final boolean on) {
+        assertEquals("in the app", on, watch.inApp().getEnabled());
+        assertEquals("on the watch", on ? 1 : 0, watch.slots[SLOT][0]);
+    }
+
     /** The alarm screen sends its list as the ring closes it, and the link drops before the write. */
     @Test
-    public void switchedOnAgainAfterTheRingClosedTheAlarmScreenStaysOn() {
-        final Link link = new Link(watch);
-        final int hm = link.alert();
-        watch.setInApp(true, hm / 60, hm % 60);
-        watch.accepted(true, hm);
-        watch.slots[SLOT][0] = 0;
-
+    public void switchedOnAgainAfterTheRingClosedTheAlarmScreenStaysOn() throws Exception {
+        final int hm = thisMinute();
+        final Link link = ringNow(hm);
         link.leaveAlarmScreen();
         assertFalse(watch.inApp().getEnabled());
 
         watch.setInApp(true, hm / 60, hm % 60);
         watch.connect();
-        assertTrue(watch.inApp().getEnabled());
-        assertEquals(1, watch.slots[SLOT][0]);
+        assertSwitched(true);
     }
 
     /** The read-back was faster than the alarm screen, whose list still has the rung alarm on. */
     @Test
-    public void aListOlderThanTheReadBackDoesNotArmTheRungAlarm() {
-        final Link link = new Link(watch);
-        final int hm = link.alert();
-        watch.setInApp(true, hm / 60, hm % 60);
-        watch.accepted(true, hm);
-        watch.slots[SLOT][0] = 0;
+    public void aListOlderThanTheReadBackDoesNotArmTheRungAlarm() throws Exception {
+        final Link link = ringNow(thisMinute());
         final ArrayList<Alarm> old = new ArrayList<>(DBHelper.getAlarms(watch.device));
         assertTrue(link.runQueued());
-        assertFalse(watch.inApp().getEnabled());
+        assertSwitched(false);
 
         link.onSetAlarms(old);
         assertTrue(link.runQueued());
-        assertFalse(watch.inApp().getEnabled());
-        assertEquals(0, watch.slots[SLOT][0]);
+        assertSwitched(false);
+    }
+
+    /** The same with the alarm editor, which stores its old copy as the ring closes it. */
+    @Test
+    public void anEditorOlderThanTheReadBackDoesNotArmTheRungAlarm() throws Exception {
+        final Link link = ringNow(thisMinute());
+        final Alarm old = watch.inApp();
+        assertTrue(link.runQueued());
+        assertSwitched(false);
+
+        DBHelper.store(old);
+        link.leaveAlarmScreen();
+        assertTrue(link.runQueued());
+        assertSwitched(false);
     }
 
     /** Another slot rings at the minute of an alarm that was switched on but not sent yet. */
     @Test
-    public void switchedOnForTheMinuteAnotherSlotRingsStaysOn() {
-        final Link link = new Link(watch);
-        final int hm = link.alert();
+    public void switchedOnForTheMinuteAnotherSlotRingsStaysOn() throws Exception {
+        final int hm = thisMinute();
         watch.setInApp(false, hm / 60, hm % 60);
-        watch.accepted(false, hm);
+        final Link link = watch.connect();
         watch.setInApp(true, hm / 60, hm % 60);
+        link.alert();
 
-        link.leaveAlarmScreen();
-        assertTrue(link.runQueued());
-        assertTrue(watch.inApp().getEnabled());
-        assertEquals(1, watch.slots[SLOT][0]);
+        // also when the alarm screen is left a second time during the ring
+        for (int i = 0; i < 2; i++) {
+            link.leaveAlarmScreen();
+            assertTrue(link.runQueued());
+            assertSwitched(true);
+        }
     }
 
     /** The alarm screen stores a switch at once and sends it when it is left. */

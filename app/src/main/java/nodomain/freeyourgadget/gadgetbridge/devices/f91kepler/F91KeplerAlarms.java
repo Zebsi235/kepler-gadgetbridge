@@ -74,7 +74,7 @@ public final class F91KeplerAlarms {
      */
     public static void onStore(final DaoSession session, final Alarm alarm) {
         final Device device = session.getDeviceDao().load(alarm.getDeviceId());
-        if (device == null || !DeviceType.F91KEPLER.name().equals(device.getTypeName())) {
+        if (device == null || !DeviceType.F91_KEPLER.name().equals(device.getTypeName())) {
             return;
         }
         final Alarm before = session.getAlarmDao().queryBuilder().where(
