@@ -143,6 +143,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private final int[][] alarmReadSlots = new int[F91KeplerConstants.ALARM_SLOTS_31][];
     private volatile int alarmSetGen;
     private volatile int alarmReadGen = -1;
+    /** The slot read queued last, and the one on the air (0: none). */
+    private volatile int alarmReadRound;
+    private volatile int alarmReadRoundOnAir;
     private volatile boolean alarmReadWrite;
     /**
      * When the last alarm alert started (elapsedRealtime) and its local minute
@@ -236,6 +239,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         connectedFw = null;
         synchronized (this) {
             soundReadsPending = 0;
+            // The last link's slot read: this link starts its own.
+            alarmReadGen = -1;
+            alarmReadRoundOnAir = 0;
             linkInitialized = false;
             restoresPendingFw = null;
         }
@@ -679,14 +685,47 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     /** A lap read succeeded on this link: the poll stops reading them (they change only when the wearer takes one). */
     private volatile boolean lapsReadOnLink;
 
-    /**
-     * A new record read starts (transactions run one at a time): a counter or lap read
-     * still "on the air" was dropped without a callback, so it is not waited for any more.
-     */
+    /** Counter and lap reads are not waited for any more. */
     private void endPendingReads() {
         counterReadsLeft = 0;
         lapReadsLeft = 0;
         lapReader = null;
+    }
+
+    /**
+     * End every record read still "on the air". Only called from inside a transaction, before
+     * its own read: transactions run one at a time, so such a read was dropped without a
+     * callback (Android refused it locally). It ends as if the watch had refused it.
+     */
+    private void retireUnansweredReads() {
+        endPendingReads();
+        if (soundInFlight) {
+            endSoundRead();
+            onSoundCfgRead(null, soundAdopt);
+        }
+        if (alarmSoundInFlight) {
+            onAlarmSoundRead(null);
+        }
+        if (chimeToneInFlight) {
+            chimeToneInFlight = false;
+            onChimeToneRead(null);
+        }
+        final int round = alarmReadRoundOnAir;
+        alarmReadRoundOnAir = 0;
+        if (round != 0 && round == alarmReadRound) {   // else a newer slot read is queued and ends it
+            finishAlarmRead(false);
+        }
+    }
+
+    /**
+     * Queue a record read that others wait for, and right behind it a transaction that ends
+     * the read if no answer came. Without it, a refused read would block them until the next connect.
+     */
+    private void queueRecordRead(final TransactionBuilder read) {
+        read.queue();
+        final TransactionBuilder end = createTransactionBuilder("end record read");
+        end.run(this::retireUnansweredReads);
+        end.queue();
     }
 
     private void queueBatteryPoll() {
@@ -726,7 +765,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             return;
         }
         builder.run(() -> {
-            endPendingReads();
+            retireUnansweredReads();
             counterReadsLeft = F91KeplerConstants.COUNTERS;
         });
         for (int i = 0; i < F91KeplerConstants.COUNTERS; i++) {
@@ -757,7 +796,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
         final TransactionBuilder builder = createTransactionBuilder("read stopwatch laps");
         builder.run(() -> {
-            endPendingReads();
+            retireUnansweredReads();
             lapReader = new F91KeplerLaps.Reader();
             lapReadsLeft = F91KeplerLaps.SLOTS;
         });
@@ -1343,11 +1382,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
         final TransactionBuilder builder = createTransactionBuilder("read alarm sounds");
         builder.run(() -> {
+            retireUnansweredReads();
             synchronized (alarmSounds) {
                 java.util.Arrays.fill(alarmSounds, null);
                 alarmSoundsGot = 0;
             }
-            endPendingReads();
             alarmSoundInFlight = true;
         });
         for (int i = 0; i < F91KeplerConstants.ALARM_SLOTS_31; i++) {
@@ -1363,7 +1402,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                                                    F91KeplerConstants.EVENT_HOURLY_CHIME, new byte[0]));
             builder.read(F91KeplerConstants.UUID_CHAR_RECORD);
         }
-        builder.queue();
+        queueRecordRead(builder);
     }
 
     /** A tone setting as a toneRef; anything not offered falls back to {@code def}. */
@@ -1526,14 +1565,14 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
         final TransactionBuilder builder = createTransactionBuilder("read sound settings");
         builder.run(() -> {
-            endPendingReads();
+            retireUnansweredReads();
             soundAdopt = adopt;
             soundInFlight = true;
         });
         builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
                       F91KeplerProtocol.record(F91KeplerConstants.REC_SOUND_CFG, 0, new byte[0]));
         builder.read(F91KeplerConstants.UUID_CHAR_RECORD);
-        builder.queue();
+        queueRecordRead(builder);
     }
 
     /** On connect the watch owns untouched switches. Every write starts with a fresh record. */
@@ -2199,26 +2238,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         alarmReadWrite = thenWrite;
         alarmReadAfterRing = afterRing;
         alarmReadGen = alarmSetGen;
+        final int round = ++alarmReadRound;
         final TransactionBuilder builder = createTransactionBuilder("read alarm slots");
-        // Transactions run one at a time: a sound read still "on the air" here was
-        // dropped without a callback (Android refused it locally). Its change waits.
         builder.run(() -> {
-            endPendingReads();
-            if (soundInFlight) {
-                endSoundRead();
-                onSoundCfgRead(null, soundAdopt);
-            }
-            if (alarmSoundInFlight) {
-                onAlarmSoundRead(null);
-            }
-            chimeToneInFlight = false;
+            retireUnansweredReads();
+            alarmReadRoundOnAir = round;
         });
         for (int i = 0; i < F91KeplerConstants.ALARM_SLOTS_31; i++) {
             builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
                           F91KeplerProtocol.record(F91KeplerConstants.REC_ALARM, i, new byte[0]));
             builder.read(F91KeplerConstants.UUID_CHAR_RECORD);
         }
-        builder.queue();
+        queueRecordRead(builder);
     }
 
     /**
@@ -2243,6 +2274,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         final boolean write = alarmReadWrite;
         final boolean raced = alarmReadGen != alarmSetGen;
         alarmReadGen = -1;
+        alarmReadRoundOnAir = 0;
         // A sound switch changed during the read-back waited for the select register.
         final SharedPreferences soundPrefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
         if (has32() && !soundReadDue() && !F91KeplerSoundSwitch.pendingKeys(soundPrefs).isEmpty()) {
