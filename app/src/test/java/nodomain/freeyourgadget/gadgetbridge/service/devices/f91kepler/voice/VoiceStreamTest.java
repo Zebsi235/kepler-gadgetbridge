@@ -35,6 +35,29 @@ public class VoiceStreamTest {
         assertThrows(IllegalArgumentException.class, () -> command(42,3,1));
     }
 
+    @Test public void answersConvertOnlyGreekBeforeTheCut() {
+        assertEquals("Geia sou", preview("Γειά σου"));
+        assertEquals("Müsli 🥣", preview("Müsli 🥣"));
+        assertEquals("123456789012345678901234", preview("123456789012345678901234"));
+        assertEquals("123456789012345678901...", preview("1234567890123456789012345"));
+        // 12 characters fit the Voice screen: "Mueller: 1000" would show as "Mueller: 100".
+        assertEquals("Müller: 1000", preview("Müller: 1000"));
+        assertEquals("Grüße für Müller: 12 Uhr", preview("Grüße für Müller: 12 Uhr"));
+        // 23 Greek letters, but 27 Latin ones.
+        assertEquals("Thessaloniki, psychi,...", preview("Θεσσαλονίκη, ψυχή, θέμα"));
+    }
+
+    // Escapes, so that an editor can't compose the letters.
+    @Test public void answersComposeOnlyGreek() {
+        // NFC would make the first letter two characters and push out the last digit.
+        String hindi = "\u095E\u094B\u0928: 1234567";
+        assertEquals(hindi, preview(hindi));
+        String umlaut = "Mu\u0308ller: 1000";
+        assertEquals(umlaut, preview(umlaut));
+        assertEquals("Geia sou", preview("Γεια\u0301 σου"));
+        assertEquals("oy oy", preview("ου\u0308 ο\u0301υ"));
+    }
+
     @Test public void cancelIsBoundToOneSession() {
         byte[] c = {1,CANCEL,42,0,0,0,1};
         assertTrue(isCancel(c,42));

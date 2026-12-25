@@ -20,6 +20,8 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 
+import nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler.F91KeplerText;
+
 /**
  * A 96x39 1-bit drawing surface for the live pictures, with the watch's own
  * 5x7 font (font_5x7.h in the firmware, MIT), so text the phone draws looks
@@ -259,8 +261,9 @@ public final class F91KeplerLiveCanvas {
     }
 
     /**
-     * The text as the font can draw it: umlauts and accents dropped, typographic
-     * quotes and dashes made plain, other characters kept (they draw as the box).
+     * The text as the font can draw it: umlauts and accents dropped, Greek in
+     * Latin letters, typographic quotes and dashes made plain, other characters
+     * kept (they draw as the box).
      */
     public static String folded(final String text) {
         if (text == null) {
@@ -271,7 +274,10 @@ public final class F91KeplerLiveCanvas {
                 .replace('“', '"').replace('”', '"').replace('„', '"')
                 .replace('–', '-').replace('—', '-')
                 .replace("…", "...").replace("€", "EUR")
+                .replace('\u00B5', 'u') // micro sign: NFKD would make it a Greek letter
                 .replace('\n', ' ').replace('\t', ' ').replace('\r', ' ');
+        // Before the accents go: they tell "οϋ" (oy) from "ου" (ou).
+        s = F91KeplerText.greekToLatin(Normalizer.normalize(s, Normalizer.Form.NFC));
         s = Normalizer.normalize(s, Normalizer.Form.NFKD).replaceAll("\\p{M}+", "");
         return Normalizer.normalize(s, Normalizer.Form.NFC);
     }

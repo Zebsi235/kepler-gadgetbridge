@@ -20,13 +20,17 @@ import androidx.annotation.Nullable;
 
 import java.text.Normalizer;
 
+import nodomain.freeyourgadget.gadgetbridge.util.language.Transliterator;
+import nodomain.freeyourgadget.gadgetbridge.util.language.impl.GreekTransliterator;
+
 /**
  * Folds phone text to what the watch's 5x7 font can draw, with the same table
  * as the firmware's own folding (FW91 f91_text.c, 3.1.14): German letters to
  * two letters (ä→ae, ß→ss), other Latin accents to the base letter, typographic
  * quotes, dashes and the ellipsis to ASCII, € to EUR, and invisible marks
  * (combining accents, zero-width characters, variation selectors, skin tones,
- * emoji tags) dropped.
+ * emoji tags) dropped. Greek is spelled in Latin letters on the phone only
+ * ({@link #greekToLatin}): the firmware's table does not have it.
  *
  * What has no look-alike (emoji, CJK, ...) depends on the firmware: from 3.1.14
  * the watch draws a box for it, so the code point is passed through unchanged;
@@ -40,6 +44,8 @@ public final class F91KeplerText {
 
     /** Marker in {@link #LATIN}: no look-alike (passed through or '?'). */
     private static final String BOX = "\u007F";
+
+    private static final Transliterator GREEK = new GreekTransliterator();
 
     /** U+00A0..U+017F, one entry per code point ("" = drop), as in f91_text.c s_latin. */
     private static final String[] LATIN = {
@@ -87,7 +93,7 @@ public final class F91KeplerText {
             return "";
         }
         // Composed first, so "a" + combining diaeresis folds to "ae" like "ä".
-        final String text = Normalizer.normalize(raw, Normalizer.Form.NFC);
+        final String text = greekToLatin(Normalizer.normalize(raw, Normalizer.Form.NFC));
         final StringBuilder out = new StringBuilder(text.length());
         boolean skipNext = false;
         boolean flagHalf = false;
@@ -139,6 +145,61 @@ public final class F91KeplerText {
             }
         }
         return out.toString();
+    }
+
+    /**
+     * Greek letters in Latin ones ("Γειά" → "Geia"), everything else unchanged.
+     * The letters come from {@link GreekTransliterator}; on top of it, "ου" is
+     * "ou" (not "oy"), a μ used as a unit prefix is "u" ("5 μg" must not read
+     * "5 mg"), and polytonic accents are removed.
+     *
+     * @param text composed (NFC), so that every accent is part of its letter
+     */
+    public static String greekToLatin(final String text) {
+        final StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (!isGreekLetter(c)) {
+                out.append(c);
+                continue;
+            }
+            final char prev = i > 0 ? text.charAt(i - 1) : ' ';
+            final int next = i + 1 < text.length() ? text.codePointAt(i + 1) : ' ';
+            final String decomposed = Normalizer.normalize(String.valueOf(c), Normalizer.Form.NFKD);
+            final String base = decomposed.replaceAll("\\p{M}+", "");
+            // An accent on the ο or a diaeresis on the υ makes them two sounds.
+            final boolean afterPlainO = (prev == 'ο' || prev == 'Ο') && decomposed.indexOf('\u0308') < 0;
+            if (afterPlainO && base.equals("υ")) {
+                out.append('u');
+            } else if (afterPlainO && base.equals("Υ")) {
+                out.append('U');
+            } else if (c == 'μ' && isLatinLetter(next) && !isGreekLetter(prev)) {
+                out.append('u');
+            } else {
+                out.append(GREEK.transliterate(base));
+            }
+        }
+        return out.toString();
+    }
+
+    private static boolean isGreekLetter(final char c) {
+        final Character.UnicodeBlock block = Character.UnicodeBlock.of(c);
+        return Character.isLetter(c)
+                && (block == Character.UnicodeBlock.GREEK || block == Character.UnicodeBlock.GREEK_EXTENDED);
+    }
+
+    /** Any Latin letter, also a fullwidth or "bold" one, which decomposes to a plain letter. */
+    private static boolean isLatinLetter(final int cp) {
+        if (!Character.isLetter(cp)) {
+            return false;
+        }
+        final String d = Normalizer.normalize(new String(Character.toChars(cp)), Normalizer.Form.NFKD);
+        final Character.UnicodeBlock block = Character.UnicodeBlock.of(d.codePointAt(0));
+        return block == Character.UnicodeBlock.BASIC_LATIN
+                || block == Character.UnicodeBlock.LATIN_1_SUPPLEMENT
+                || block == Character.UnicodeBlock.LATIN_EXTENDED_A
+                || block == Character.UnicodeBlock.LATIN_EXTENDED_B
+                || block == Character.UnicodeBlock.LATIN_EXTENDED_ADDITIONAL;
     }
 
     /**

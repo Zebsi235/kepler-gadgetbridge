@@ -16,9 +16,12 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.f91kepler;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 
 import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
 
 /**
  * Pins the phone-side folding to the firmware's table (FW91 f91_text.c,
@@ -102,6 +105,70 @@ public class F91KeplerTextTest {
         assertEquals("🇦🇹", box("🇦🇹"));
         // Folding still happens on the phone, so the watch's buffer holds more text.
         assertEquals("Muesli 🥣", box("Müsli 🥣"));
+    }
+
+    /** Greek reads the same on every firmware. */
+    private static void assertGreek(final String expected, final String greek) {
+        assertEquals(expected, old(greek));
+        assertEquals(expected, box(greek));
+    }
+
+    @Test
+    public void greekIsSpelledInLatinLetters() {
+        assertGreek("Geia sou", "Γειά σου");
+        assertGreek("Minymata", "Μηνύματα");
+        assertGreek("Thessaloniki psychi", "Θεσσαλονίκη ψυχή");
+        assertGreek("ThEOS", "ΘΕΟΣ");
+        assertGreek("i y O s", "ΐ ϋ Ώ ς");
+    }
+
+    @Test
+    public void greekMixesWithLatinAndGerman() {
+        assertGreek("Giorgos Mueller: Strasse", "Γιώργος Müller: Straße");
+    }
+
+    @Test
+    public void greekOuIsOneSoundUnlessAccentsSplitIt() {
+        assertGreek("Papadopoulos", "Παπαδόπουλος");
+        assertGreek("pou Ou OU", "πού Ου ΟΥ");
+        assertGreek("oy oy", "οϋ όυ");
+    }
+
+    @Test
+    public void greekMuBeforeALatinLetterIsMicro() {
+        assertGreek("5 ug, 10 um, 5ug", "5 μg, 10 μm, 5μg");
+        assertGreek("5 ug", "5 \u00B5g"); // the separate micro sign
+        assertGreek("5 uA", "5 μÅ");
+        assertGreek("5 uA", "5 μA\u030A");
+        // Fullwidth and mathematical bold A.
+        assertGreek("5 uA", "5 μ\uFF21");
+        assertGreek("5 uA", "5 μ\uD835\uDC00");
+        assertGreek("mia", "μία");
+    }
+
+    @Test
+    public void polytonicGreekLosesItsAccents() {
+        assertGreek("a a o ou", "ᾶ ἀ ῷ οὐ");
+    }
+
+    @Test
+    public void decomposedGreekFoldsLikeComposedGreek() {
+        assertGreek("Geia", "Γεια\u0301");
+        assertGreek("pou", "που\u0301");
+        assertGreek("oy oy", "ου\u0308 ο\u0301υ");
+        assertGreek("a", "α\u0342");
+    }
+
+    @Test
+    public void greekNamesAreCutAfterTheConversion() {
+        assertArrayEquals("Konstantinos Papadop".getBytes(StandardCharsets.UTF_8),
+                F91KeplerProtocol.contactName(box("Κωνσταντίνος Παπαδόπουλος")));
+    }
+
+    @Test
+    public void cyrillicIsNotConverted() {
+        assertEquals("Привет", box("Привет"));
+        assertEquals("??????", old("Привет"));
     }
 
     @Test
