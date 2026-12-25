@@ -519,18 +519,6 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
             case F91KeplerConstants.PREF_SOUND_CHIME_TONE:
                 prefs.edit().putBoolean(F91KeplerConstants.PREF_SOUND_CHIME_TONE_DIRTY, true).apply();
                 break;
-            case F91KeplerConstants.PREF_SOUND_MUTE:
-            case F91KeplerConstants.PREF_SOUND_CALL:
-            case F91KeplerConstants.PREF_SOUND_TEXT:
-            case F91KeplerConstants.PREF_SOUND_LOWBATT:
-            case F91KeplerConstants.PREF_SOUND_LOST: {
-                final Set<String> dirty = new java.util.HashSet<>(prefs.getStringSet(
-                        F91KeplerConstants.PREF_SOUND_DIRTY_KEYS, Collections.emptySet()));
-                if (dirty.add(key)) {
-                    prefs.edit().putStringSet(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS, dirty).apply();
-                }
-                break;
-            }
             default:
                 break;
         }
@@ -543,14 +531,10 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
             return;
         }
         final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(device.getAddress());
-        final String[] keys = {F91KeplerConstants.PREF_SOUND_MUTE, F91KeplerConstants.PREF_SOUND_CALL,
-                F91KeplerConstants.PREF_SOUND_TEXT, F91KeplerConstants.PREF_SOUND_LOWBATT,
-                F91KeplerConstants.PREF_SOUND_LOST};
-        final boolean[] defaults = {false, true, true, false, false};
-        for (int i = 0; i < keys.length; i++) {
-            final Preference pref = handler.findPreference(keys[i]);
+        for (final F91KeplerSoundSwitch setting : F91KeplerSoundSwitch.values()) {
+            final Preference pref = handler.findPreference(setting.key);
             if (pref instanceof TwoStatePreference) {
-                ((TwoStatePreference) pref).setChecked(prefs.getBoolean(keys[i], defaults[i]));
+                ((TwoStatePreference) pref).setChecked(setting.enabled(prefs));
             }
         }
         final Preference snooze = handler.findPreference(F91KeplerConstants.PREF_SOUND_SNOOZE);
@@ -629,9 +613,14 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
             // The listener runs only for a change the user makes (not when the screen
             // loads). With the phone's Bluetooth off Gadgetbridge has no support object
             // for the watch, so onSendConfiguration never runs: remember it here.
+            final F91KeplerSoundSwitch soundSwitch = F91KeplerSoundSwitch.forKey(key);
             handler.addPreferenceHandlerFor(key, (preference, newValue) -> {
                 final GBDevice device = handler.getDevice();
-                if (device != null && !device.isConnected()) {
+                if (device != null && soundSwitch != null) {
+                    // Record the choice before a reconnect read or a dropped service notification.
+                    soundSwitch.markPending(GBApplication.getDeviceSpecificSharedPrefs(device.getAddress()),
+                            (Boolean) newValue);
+                } else if (device != null && !device.isConnected()) {
                     markChangedWhileAway(GBApplication.getDeviceSpecificSharedPrefs(device.getAddress()), key);
                 }
                 return true;

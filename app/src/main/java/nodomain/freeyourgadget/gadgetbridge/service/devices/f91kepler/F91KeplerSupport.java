@@ -42,14 +42,13 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.EnumMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -72,6 +71,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerImageStor
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerLaps;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerLivePicture;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerModes;
+import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerSoundSwitch;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerTransfer;
 import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerZone;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.NotificationListener;
@@ -121,18 +121,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private final GBDeviceEventVersionInfo versionCmd = new GBDeviceEventVersionInfo();
     private final BatteryInfoProfile<F91KeplerSupport> batteryInfoProfile;
     private final DeviceInfoProfile<F91KeplerSupport> deviceInfoProfile;
-    private final F91KeplerNotificationTracker notificationTracker = new F91KeplerNotificationTracker();
-    // Ids that came from NotificationListener, the only source
-    // whose removals can be checked again after a disconnect (an SMS from
-    // SMSReceiver is never removed by anything, so it must not be dropped as
-    // "gone from the phone"). Mapped to the notification's key ("" if none),
-    // which still finds it on the phone after the listener restarted.
-    private final Map<Integer, String> listenerNotificationIds = new ConcurrentHashMap<>();
-
-    /** Recent notifications for the watch's Notifications mode, newest first,
-     *  capped at the firmware's ring size. GB owns the active set; the watch is
-     *  told the current top-N (so dismissals are reflected). */
-    private static final int F91_RECENT_MAX = 5;
+    private final F91KeplerNotificationState notifications;
 
     /** Upload attempts per reconciliation round: the first try plus one retry. */
     private static final int IMAGE_MAX_ATTEMPTS = 2;
@@ -154,6 +143,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private final int[][] alarmReadSlots = new int[F91KeplerConstants.ALARM_SLOTS_31][];
     private volatile int alarmSetGen;
     private volatile int alarmReadGen = -1;
+    /** The slot read queued last, and the one on the air (0: none). */
+    private volatile int alarmReadRound;
+    private volatile int alarmReadRoundOnAir;
     private volatile boolean alarmReadWrite;
     /**
      * When the last alarm alert started (elapsedRealtime) and its local minute
@@ -165,13 +157,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private volatile int alarmRangHmLate = -1;
     /** The running read-back was started by an alarm alert (not by the connect). */
     private volatile boolean alarmReadAfterRing;
-    /**
-     * Firmware 3.2 SOUND_CFG as last read from this watch (6 or 8 bytes, no
-     * CRC), null until read. The sound switches are written as a change of
-     * these bytes, so what the companion app or the watch set stays.
-     */
-    private volatile byte[] soundCfg;
-    /** SOUND_CFG select + reads queued and not answered yet (guarded by soundWriteKeys). */
+    /** SOUND_CFG select + reads queued and not answered yet (guarded by this). */
     private int soundReadsPending;
     /** A SOUND_CFG select + read is on the air right now: set when its transaction starts. */
     private volatile boolean soundInFlight;
@@ -183,8 +169,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     private volatile boolean chimeToneInFlight;
     /** The connect read adopts the watch's values into the switches; later reads only refresh. */
     private volatile boolean soundAdopt;
-    /** The switches to write once the fresh SOUND_CFG arrives (empty: just adopt the watch's). */
-    private final java.util.Set<String> soundWriteKeys = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
 
     /** Firmware version read over DIS on THIS connection (null until then).
      *  Every 3.1 write is gated on it, not on the cached device version: a
@@ -201,24 +185,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     /** This watch refused the 4-byte TimeZone write: send 2 bytes for the rest of the link. */
     private volatile boolean tzWideRefused;
 
-    /** Newest first. Changed on the main thread (onNotification) and read on the
-     *  GATT thread (initializeDevice): every access holds its lock. */
-    private final List<RecentNotif> recent = new ArrayList<>();
-    private static final class RecentNotif {
-        final int id;
-        final String app;
-        final String sender;
-        /** 1-255: what the watch echoes when this entry is dismissed on it. */
-        final int token;
-        RecentNotif(final int id, final String app, final String sender, final int token) {
-            this.id = id; this.app = app; this.sender = sender; this.token = token;
-        }
-    }
-    /** Last dismiss token handed out; guarded by {@link #recent}. */
-    private int lastToken;
-
-    public F91KeplerSupport() {
+    public F91KeplerSupport(final F91KeplerNotificationState notifications) {
         super(LOG);
+        this.notifications = notifications;
         addSupportedService(F91KeplerConstants.UUID_SERVICE_NOTIFICATION);
         addSupportedService(F91KeplerConstants.UUID_SERVICE_CLOCK);
         addSupportedService(F91KeplerConstants.UUID_SERVICE_DEVICE_CONTROL);
@@ -252,6 +221,12 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     }
 
     @Override
+    public long getConnectTimeoutMillis(final boolean lowPower) {
+        // After a disconnect the watch advertises slowly. Allow several advertising intervals.
+        return Math.max(20_000L, super.getConnectTimeoutMillis(lowPower));
+    }
+
+    @Override
     public boolean useAutoConnect() {
         return false;
     }
@@ -263,6 +238,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         closeVoice();
         connectedFw = null;
         synchronized (this) {
+            soundReadsPending = 0;
+            // The last link's slot read: this link starts its own.
+            alarmReadGen = -1;
+            alarmReadRoundOnAir = 0;
             linkInitialized = false;
             restoresPendingFw = null;
         }
@@ -271,13 +250,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         batteryVoltage = -1f;
         tzWideInFlight = false;
         tzWideRefused = false;
-        soundCfg = null;
-        synchronized (soundWriteKeys) {
-            soundReadsPending = 0;
-            // Changes still waiting (a deferred read, a dropped link): the next connect writes them.
-            addSoundDirty(GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()), soundWriteKeys);
-            soundWriteKeys.clear();
-        }
         soundInFlight = false;
         // A snooze change still to send keeps its dirty flag (set on the change, cleared
         // only after all five writes); a read that only showed the watch's value marks nothing.
@@ -322,13 +294,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // weather refresh -- so without this a reconnect leaves the slot empty
         // until the next refresh. No-op if GB has no weather yet.
         transfers.add(builder, F91KeplerTransfer.WEATHER, false, this::addWeather);
-        // Likewise re-push the notification history (also volatile on the watch),
-        // and the face's notification mark with it: a notification dismissed on
-        // the phone while the link was down would otherwise leave the mark lit.
-        // GB drops removals for a device that is not connected, so first forget
-        // the notifications the phone no longer shows.
-        dropInactiveNotifications();
-        transfers.add(builder, F91KeplerTransfer.NOTIFICATIONS, false, this::addNotificationState);
         // And the uploaded image -- but that one is 28 writes, so ask the watch
         // what it is holding first instead of re-sending it on every reconnect.
         // A live picture switched off while the watch was away is not sent again.
@@ -720,14 +685,50 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     /** A lap read succeeded on this link: the poll stops reading them (they change only when the wearer takes one). */
     private volatile boolean lapsReadOnLink;
 
-    /**
-     * A new record read starts (transactions run one at a time): a counter or lap read
-     * still "on the air" was dropped without a callback, so it is not waited for any more.
-     */
+    /** Counter and lap reads are not waited for any more. */
     private void endPendingReads() {
         counterReadsLeft = 0;
         lapReadsLeft = 0;
         lapReader = null;
+    }
+
+    /**
+     * End every record read still "on the air". Only called from inside a transaction, before
+     * its own read: transactions run one at a time, so such a read was dropped without a
+     * callback (Android refused it locally). The changes that waited for it go out now.
+     */
+    private void retireUnansweredReads() {
+        endPendingReads();
+        if (soundInFlight) {
+            endSoundRead();
+            onSoundCfgRead(null, soundAdopt);
+        }
+        if (alarmSoundInFlight) {
+            onAlarmSoundRead(null);
+        }
+        if (chimeToneInFlight) {
+            chimeToneInFlight = false;
+            onChimeToneRead(null);
+        }
+        final int round = alarmReadRoundOnAir;
+        alarmReadRoundOnAir = 0;
+        if (round != 0 && round == alarmReadRound) {   // else a newer slot read is queued and ends it
+            // Not all slots are known, so one may have rung while away: writing the app's list
+            // could switch it on again. The next connect reads them and writes.
+            alarmReadWrite = false;
+            finishAlarmRead(false);
+        }
+    }
+
+    /**
+     * Queue a record read that others wait for, and right behind it a transaction that ends
+     * the read if no answer came. Without it, a refused read would block them until the next connect.
+     */
+    private void queueRecordRead(final TransactionBuilder read) {
+        read.queue();
+        final TransactionBuilder end = createTransactionBuilder("end record read");
+        end.run(this::retireUnansweredReads);
+        end.queue();
     }
 
     private void queueBatteryPoll() {
@@ -767,7 +768,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             return;
         }
         builder.run(() -> {
-            endPendingReads();
+            retireUnansweredReads();
             counterReadsLeft = F91KeplerConstants.COUNTERS;
         });
         for (int i = 0; i < F91KeplerConstants.COUNTERS; i++) {
@@ -798,7 +799,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
         final TransactionBuilder builder = createTransactionBuilder("read stopwatch laps");
         builder.run(() -> {
-            endPendingReads();
+            retireUnansweredReads();
             lapReader = new F91KeplerLaps.Reader();
             lapReadsLeft = F91KeplerLaps.SLOTS;
         });
@@ -871,6 +872,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         bondWatch().onInitialized();
         F91KeplerPairAgainReceiver.cancelNotification(getContext(), getDevice().getAddress());
         runPendingRestores();
+        // Likewise re-push the notification history (also volatile on the watch),
+        // and the face's notification mark with it: a notification dismissed on
+        // the phone while the link was down would otherwise leave the mark lit.
+        // GB drops removals for a device that is not initialized, so this looks at
+        // the phone only now, and on the main thread, where GB's removals arrive:
+        // a later one is queued behind it.
+        alertHandler.post(() -> {
+            if (getDevice().isInitialized()) {
+                transfers.queue("restore notifications", F91KeplerTransfer.NOTIFICATIONS, false,
+                        this::restoreNotifications);
+            }
+        });
         // The live picture after the connect setup and its image check have settled.
         liveHandler.removeCallbacks(liveTick);
         liveHandler.postDelayed(liveTick, F91KeplerConstants.LIVE_CONNECT_DELAY_MS);
@@ -1073,7 +1086,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid()) && soundInFlight) {
             // The answer of the sound read on the air (transactions run one at a time).
             endSoundRead();
-            onSoundCfgRead(status == BluetoothGatt.GATT_SUCCESS ? F91KeplerProtocol.soundCfg(value) : null);
+            onSoundCfgRead(status == BluetoothGatt.GATT_SUCCESS ? F91KeplerProtocol.soundCfg(value) : null, soundAdopt);
             return true;
         }
         if (F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid())
@@ -1158,7 +1171,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             // Our select failed; its read was cancelled with the rest of the transaction.
             LOG.warn("F91 sound settings select failed with status {}", status);
             endSoundRead();
-            onSoundCfgRead(null);
+            onSoundCfgRead(null, soundAdopt);
             return super.onCharacteristicWrite(gatt, characteristic, status);
         }
         if (status != BluetoothGatt.GATT_SUCCESS && characteristic != null
@@ -1337,8 +1350,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 addForecastAndSun(b31);
             });
             if (F91KeplerFirmware.has32(fw)) {
-                soundAdopt = true;
-                readSoundCfg();             // before the alarm reads
+                readSoundCfg(true);         // before the alarm reads
                 // Changed while away: written; else the watch's snooze is shown.
                 readAlarmSounds();
             }
@@ -1355,10 +1367,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         return F91KeplerFirmware.has32(connectedFw);
     }
 
-    private boolean soundReadDue() {
-        synchronized (soundWriteKeys) {
-            return soundReadsPending > 0;
-        }
+    private synchronized boolean soundReadDue() {
+        return soundReadsPending > 0;
     }
 
     // --- Snooze length (ALARM_SOUND, firmware 3.2) ----------------------------
@@ -1375,11 +1385,11 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
         final TransactionBuilder builder = createTransactionBuilder("read alarm sounds");
         builder.run(() -> {
+            retireUnansweredReads();
             synchronized (alarmSounds) {
                 java.util.Arrays.fill(alarmSounds, null);
                 alarmSoundsGot = 0;
             }
-            endPendingReads();
             alarmSoundInFlight = true;
         });
         for (int i = 0; i < F91KeplerConstants.ALARM_SLOTS_31; i++) {
@@ -1395,7 +1405,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                                                    F91KeplerConstants.EVENT_HOURLY_CHIME, new byte[0]));
             builder.read(F91KeplerConstants.UUID_CHAR_RECORD);
         }
-        builder.queue();
+        queueRecordRead(builder);
     }
 
     /** A tone setting as a toneRef; anything not offered falls back to {@code def}. */
@@ -1545,136 +1555,69 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         });
     }
 
-    private void endSoundRead() {
+    private synchronized void endSoundRead() {
         soundInFlight = false;
-        synchronized (soundWriteKeys) {
-            if (soundReadsPending > 0) {
-                soundReadsPending--;
-            }
+        if (soundReadsPending > 0) {
+            soundReadsPending--;
         }
     }
 
-    private void readSoundCfg() {
-        synchronized (soundWriteKeys) {
+    private void readSoundCfg(final boolean adopt) {
+        synchronized (this) {
             soundReadsPending++;
         }
         final TransactionBuilder builder = createTransactionBuilder("read sound settings");
         builder.run(() -> {
-            endPendingReads();
+            retireUnansweredReads();
+            soundAdopt = adopt;
             soundInFlight = true;
         });
         builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
                       F91KeplerProtocol.record(F91KeplerConstants.REC_SOUND_CFG, 0, new byte[0]));
         builder.read(F91KeplerConstants.UUID_CHAR_RECORD);
-        builder.queue();
+        queueRecordRead(builder);
     }
 
-    /**
-     * The watch's sound settings. Normally they win: silent mode can be switched
-     * on the watch, and the companion app may have set them. Only a switch the
-     * user changed here while the watch was away is written back.
-     */
-    private void onSoundCfgRead(final byte[] cfg) {
-        final java.util.List<String> keys;
-        synchronized (soundWriteKeys) {
-            keys = new java.util.ArrayList<>(soundWriteKeys);
-            soundWriteKeys.clear();
-        }
-        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+    /** On connect the watch owns untouched switches. Every write starts with a fresh record. */
+    void onSoundCfgRead(final byte[] cfg, final boolean adopt) {
         if (cfg == null) {
-            LOG.warn("F91 sound settings read failed; the sound switches stay as they are");
-            soundAdopt = false;
-            // Not lost: the next 3.2 connect reads the watch and writes these.
-            addSoundDirty(prefs, keys);
+            LOG.warn("F91 sound settings read failed; pending switches will be retried");
             return;
         }
-        soundCfg = cfg;
-        final boolean adopt = soundAdopt;
-        soundAdopt = false;
-        if (adopt) {
-            // Only the switches changed here while away go back; the rest is the watch's.
-            for (final String k : prefs.getStringSet(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS,
-                                                     java.util.Collections.emptySet())) {
-                if (!keys.contains(k)) {
-                    keys.add(k);
+
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+        final Map<F91KeplerSoundSwitch, Long> written = new EnumMap<>(F91KeplerSoundSwitch.class);
+        int flags = F91KeplerProtocol.soundFlags(cfg);
+        synchronized (prefs) {
+            final Set<String> pending = F91KeplerSoundSwitch.pendingKeys(prefs);
+            final GBDeviceEventUpdatePreferences fromWatch = new GBDeviceEventUpdatePreferences();
+            for (final F91KeplerSoundSwitch setting : F91KeplerSoundSwitch.values()) {
+                if (pending.contains(setting.key)) {
+                    if (setting == F91KeplerSoundSwitch.LOST && !F91KeplerFirmware.hasLostAlert(connectedFw)) {
+                        continue;
+                    }
+                    flags = F91KeplerProtocol.soundFlagWith(flags, setting.bit, setting.enabled(prefs));
+                    written.put(setting, setting.revision(prefs));
+                } else if (adopt) {
+                    fromWatch.withPreference(setting.key, (flags & setting.bit) != 0);
                 }
             }
-            prefs.edit().remove(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS).apply();
-        }
-        if (adopt) {
-            // The watch's values, except a switch the user is changing right now. Sent as an
-            // event: it stores them and tells the settings screen, whose customizer
-            // (onDeviceChanged) then shows them.
-            final int f = F91KeplerProtocol.soundFlags(cfg);
-            final GBDeviceEventUpdatePreferences ev = new GBDeviceEventUpdatePreferences();
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_MUTE, f, F91KeplerConstants.SND_SILENT);
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_CALL, f, F91KeplerConstants.SND_CALL);
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_TEXT, f, F91KeplerConstants.SND_TEXT);
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_LOWBATT, f, F91KeplerConstants.SND_LOWBATT);
-            adoptSwitch(ev, keys, F91KeplerConstants.PREF_SOUND_LOST, f, F91KeplerConstants.SND_LOST);
-            evaluateGBDeviceEvent(ev);
-        }
-        if (!keys.isEmpty()) {
-            writeSoundSwitches(keys);       // changes while connected: only their own bits
-        }
-    }
-
-    private static void adoptSwitch(final GBDeviceEventUpdatePreferences ev, final java.util.List<String> pending,
-                                    final String key, final int flags, final int bit) {
-        if (!pending.contains(key)) {
-            ev.withPreference(key, (flags & bit) != 0);
-        }
-    }
-
-    /** The given switches into the freshly read SOUND_CFG; every other bit stays the watch's. */
-    private void writeSoundSwitches(final java.util.List<String> keys) {
-        final byte[] cfg = soundCfg;
-        if (cfg == null) {
-            return;
-        }
-        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
-        int flags = F91KeplerProtocol.soundFlags(cfg);
-        for (final String key : keys) {
-            switch (key) {
-                case F91KeplerConstants.PREF_SOUND_MUTE:
-                    flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_SILENT, prefs.getBoolean(key, false));
-                    break;
-                case F91KeplerConstants.PREF_SOUND_CALL:
-                    flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_CALL, prefs.getBoolean(key, true));
-                    break;
-                case F91KeplerConstants.PREF_SOUND_TEXT:
-                    flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_TEXT, prefs.getBoolean(key, true));
-                    break;
-                case F91KeplerConstants.PREF_SOUND_LOWBATT:
-                    flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_LOWBATT, prefs.getBoolean(key, false));
-                    break;
-                case F91KeplerConstants.PREF_SOUND_LOST:
-                    if (F91KeplerFirmware.hasLostAlert(connectedFw)) {   // 3.2.1: false beeps after radio-off
-                        flags = F91KeplerProtocol.soundFlagWith(flags, F91KeplerConstants.SND_LOST, prefs.getBoolean(key, false));
-                    }
-                    break;
-                default:
-                    break;
+            if (!fromWatch.preferences.isEmpty()) {
+                evaluateGBDeviceEvent(fromWatch);
             }
         }
-        writeSoundCfg(cfg, flags);
-    }
-
-    private static void addSoundDirty(final SharedPreferences prefs, final java.util.Collection<String> keys) {
-        if (keys.isEmpty()) {
+        if (written.isEmpty()) {
             return;
         }
-        final java.util.Set<String> dirty = new java.util.HashSet<>(
-                prefs.getStringSet(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS, java.util.Collections.emptySet()));
-        dirty.addAll(keys);
-        prefs.edit().putStringSet(F91KeplerConstants.PREF_SOUND_DIRTY_KEYS, dirty).apply();
-    }
-
-    private void writeSoundCfg(final byte[] cfg, final int flags) {
+        final BluetoothGattCharacteristic record = getCharacteristic(F91KeplerConstants.UUID_CHAR_RECORD);
+        if (record == null) {
+            return; // The link went away. A missing characteristic would queue no write.
+        }
         final byte[] frame = F91KeplerProtocol.soundCfgWrite(cfg, flags);
-        soundCfg = java.util.Arrays.copyOfRange(frame, 2, frame.length);
-        transfers.queue("set sound switches", F91KeplerTransfer.SOUNDS, true,
-                        builder -> builder.write(F91KeplerConstants.UUID_CHAR_RECORD, frame));
+        transfers.queue("set sound switches", F91KeplerTransfer.SOUNDS, true, builder -> {
+            builder.write(record, frame);
+            builder.run(() -> F91KeplerSoundSwitch.acknowledge(prefs, written));
+        });
     }
 
     /** True when this connection's firmware is known to have the 3.1 surface. */
@@ -1768,21 +1711,19 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         // still pops up, but leaves no mark and no history entry behind.
         final boolean fromListener = NotificationListener.isPostedNotification(notificationSpec.getId());
         final String key = notificationSpec.getKey() != null ? notificationSpec.getKey() : "";
-        dropOldNotifications();
-        if (!fromListener) {
-            notificationTracker.addUntracked(notificationSpec.getId(), category, SystemClock.elapsedRealtime());
-            addRecent(notificationSpec);
-            // a listener id that fell out of the listener's window is untracked now
-            listenerNotificationIds.remove(notificationSpec.getId());
-            scheduleNotificationExpiry();
-        } else if (isStillShowing(notificationSpec.getId(), key)) {
-            notificationTracker.add(notificationSpec.getId(), category);
-            addRecent(notificationSpec);
-            listenerNotificationIds.put(notificationSpec.getId(), key);
+        final long now = SystemClock.elapsedRealtime();
+        notifications.expire(now);
+        if (!fromListener || isStillShowing(notificationSpec.getId(), key)) {
+            final String app = StringUtils.firstNonBlank(notificationSpec.getSourceName(), "");
+            final String sender = StringUtils.firstNonBlank(notificationSpec.getSender(), notificationSpec.getTitle(), "notification");
+            notifications.add(notificationSpec.getId(), category, fromListener ? key : null, now, app, sender);
+            if (!fromListener) {
+                scheduleNotificationExpiry();
+            }
         }
 
         final TransactionBuilder builder = createTransactionBuilder("notification");
-        builder.write(F91KeplerConstants.UUID_CHAR_NOTIFICATION_BAR, notificationTracker.bitmask());
+        builder.write(F91KeplerConstants.UUID_CHAR_NOTIFICATION_BAR, notifications.bitmask());
 
         if (isNotificationPopupEnabled()) {
             final String sender = StringUtils.firstNonBlank(
@@ -1802,41 +1743,13 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
 
     @Override
     public void onDeleteNotification(final int id) {
-        notificationTracker.remove(id);
-        removeRecent(id);
-        listenerNotificationIds.remove(id);
+        notifications.remove(id);
         final TransactionBuilder builder = createTransactionBuilder("delete notification");
-        builder.write(F91KeplerConstants.UUID_CHAR_NOTIFICATION_BAR, notificationTracker.bitmask());
-        addRecentNotifications(builder);   // reflect the dismissal in the history list
+        addNotificationState(builder);
         builder.queue();
     }
 
     // --- Notification history (Notifications mode) --------------------------
-
-    private void addRecent(final NotificationSpec spec) {
-        final String app = StringUtils.firstNonBlank(spec.getSourceName(), "");
-        final String sender = StringUtils.firstNonBlank(spec.getSender(), spec.getTitle(), "notification");
-        synchronized (recent) {
-            removeRecent(spec.getId());                    // de-dupe by id
-            recent.add(0, new RecentNotif(spec.getId(), app, sender, nextToken()));   // newest first
-            while (recent.size() > F91_RECENT_MAX) {
-                recent.remove(recent.size() - 1);
-            }
-        }
-    }
-
-    /**
-     * Notifications from other sources than the listener (SMS receiver,
-     * intents) are hardly ever reported dismissed: after a day they no longer
-     * keep the mark lit or stay in the history.
-     */
-    private boolean dropOldNotifications() {
-        final List<Integer> expired = notificationTracker.expire(SystemClock.elapsedRealtime());
-        for (final int id : expired) {
-            removeRecent(id);
-        }
-        return !expired.isEmpty();
-    }
 
     private final Handler notificationExpiryHandler = new Handler(Looper.getMainLooper());
 
@@ -1844,62 +1757,48 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      * Also ends them while the watch stays connected without new notifications.
      * Hourly, because a delayed post does not count the time the phone sleeps.
      */
-    private void scheduleNotificationExpiry() {
+    private synchronized void scheduleNotificationExpiry() {
         notificationExpiryHandler.removeCallbacksAndMessages(null);
-        notificationExpiryHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (dropOldNotifications() && getDevice().isInitialized()) {
-                    final TransactionBuilder builder = createTransactionBuilder("expire old notifications");
-                    builder.write(F91KeplerConstants.UUID_CHAR_NOTIFICATION_BAR, notificationTracker.bitmask());
-                    addRecentNotifications(builder);
-                    builder.queue();
-                }
-                if (notificationTracker.hasUntracked()) {
-                    notificationExpiryHandler.postDelayed(this, NOTIFICATION_EXPIRY_CHECK_MS);
-                }
-            }
-        }, NOTIFICATION_EXPIRY_CHECK_MS);
+        if (!liveDisposed) {
+            notificationExpiryHandler.postDelayed(this::expireNotifications, NOTIFICATION_EXPIRY_CHECK_MS);
+        }
+    }
+
+    private void expireNotifications() {
+        if (liveDisposed) {
+            return;
+        }
+        if (notifications.expire(SystemClock.elapsedRealtime()) && getDevice().isInitialized()) {
+            final TransactionBuilder builder = createTransactionBuilder("expire old notifications");
+            addNotificationState(builder);
+            builder.queue();
+        }
+        if (notifications.hasUntracked()) {
+            scheduleNotificationExpiry();
+        }
     }
 
     private static final long NOTIFICATION_EXPIRY_CHECK_MS = 60 * 60 * 1000L;
 
-    private void dropInactiveNotifications() {
-        dropOldNotifications();
-        Set<String> phoneKeys = null;
-        boolean phoneKeysRead = false;   // read once, and only if needed
-        for (final Iterator<Map.Entry<Integer, String>> it = listenerNotificationIds.entrySet().iterator(); it.hasNext(); ) {
-            final Map.Entry<Integer, String> e = it.next();
-            Boolean showing = listenerVouches(e.getKey());
-            if (showing == null) {
-                if (!phoneKeysRead) {
-                    phoneKeys = phoneNotificationKeys();
-                    phoneKeysRead = true;
-                }
-                showing = phoneKeys == null || phoneKeys.contains(e.getValue());
-            }
-            if (!showing) {
-                notificationTracker.remove(e.getKey());
-                removeRecent(e.getKey());
-                it.remove();
-            }
+    void restoreNotifications(final TransactionBuilder builder) {
+        notifications.expire(SystemClock.elapsedRealtime());
+        notifications.dropInactiveNotifications(F91KeplerSupport::listenerVouches,
+                F91KeplerSupport::phoneNotificationKeys);
+        if (notifications.hasUntracked()) {
+            scheduleNotificationExpiry();
         }
+        addNotificationState(builder);
     }
 
     /**
-     * Whether a NotificationListener notification is still on the phone. The
-     * running listener vouches for the ids it posted. Older ones (posted before
-     * the listener restarted, or beyond its id window) are looked up by key in
-     * the phone's list; when that cannot be read (no listener bound) the answer
-     * is yes, so nothing is dropped and the next connect checks again.
+     * Whether a NotificationListener notification is still on the phone: not
+     * dismissed as far as the listener knows, and in the phone's list. When that
+     * list cannot be read (no listener bound), an id the listener does not know
+     * (posted before it restarted, or beyond its id window) counts as showing,
+     * so nothing is dropped and the next connect checks again.
      */
     private static boolean isStillShowing(final int id, final String key) {
-        final Boolean showing = listenerVouches(id);
-        if (showing != null) {
-            return showing;
-        }
-        final Set<String> keys = phoneNotificationKeys();
-        return keys == null || keys.contains(key);
+        return F91KeplerNotificationState.isStillShowing(listenerVouches(id), key, phoneNotificationKeys());
     }
 
     /** Whether the running listener says the id is showing; null if it cannot tell. */
@@ -1939,24 +1838,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         }
     }
 
-    /** A token 1-255 no entry in {@link #recent} holds (caller holds the lock). */
-    private int nextToken() {
-        for (int i = 0; i < 255; i++) {
-            lastToken = lastToken % 255 + 1;
-            boolean used = false;
-            for (final RecentNotif r : recent) {
-                if (r.token == lastToken) {
-                    used = true;
-                    break;
-                }
-            }
-            if (!used) {
-                return lastToken;
-            }
-        }
-        return lastToken;   // unreachable: the list holds at most F91_RECENT_MAX entries
-    }
-
     /** Firmware 3.3.4: the watch reports dismissals and takes tokens in NotificationEntry. */
     private boolean hasDismissNotify() {
         return getCharacteristic(F91KeplerConstants.UUID_CHAR_NOTIFICATION_DISMISS) != null;
@@ -1974,15 +1855,7 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         if (token == 0) {
             return;
         }
-        Integer id = null;
-        synchronized (recent) {
-            for (final RecentNotif r : recent) {
-                if (r.token == token) {
-                    id = r.id;
-                    break;
-                }
-            }
-        }
+        final Integer id = notifications.idForToken(token);
         if (id == null) {
             LOG.info("F91 watch dismissed token {}, which no current notification holds", token);
             return;
@@ -1992,34 +1865,17 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         ev.event = GBDeviceEventNotificationControl.Event.DISMISS;
         ev.handle = id;
         handleGBDeviceEvent(ev);
-        final int dismissed = id;
-        alertHandler.post(() -> onDeleteNotification(dismissed));   // main thread, like GB's own removals
+        alertHandler.post(() -> onDeleteNotification(id));   // main thread, like GB's own removals
     }
 
-    private void removeRecent(final int id) {
-        synchronized (recent) {
-            for (final Iterator<RecentNotif> it = recent.iterator(); it.hasNext(); ) {
-                if (it.next().id == id) {
-                    it.remove();
-                    break;
-                }
-            }
-        }
-    }
-
-    /** Push the current top-N recent notifications (or a clear when empty) to the
-     *  watch's NotificationEntry char. */
     /** The face's notification mark and the history list, as the phone has them now. */
     private void addNotificationState(final TransactionBuilder builder) {
-        builder.write(F91KeplerConstants.UUID_CHAR_NOTIFICATION_BAR, notificationTracker.bitmask());
+        builder.write(F91KeplerConstants.UUID_CHAR_NOTIFICATION_BAR, notifications.bitmask());
         addRecentNotifications(builder);
     }
 
     private void addRecentNotifications(final TransactionBuilder builder) {
-        final List<RecentNotif> snapshot;
-        synchronized (recent) {
-            snapshot = new ArrayList<>(recent);
-        }
+        final List<F91KeplerNotificationState.Recent> snapshot = notifications.recent();
         final int total = snapshot.size();
         final boolean tokens = hasDismissNotify();
         if (total == 0) {
@@ -2028,10 +1884,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             return;
         }
         for (int i = 0; i < total; i++) {
-            final RecentNotif e = snapshot.get(i);
+            final F91KeplerNotificationState.Recent e = snapshot.get(i);
             builder.write(F91KeplerConstants.UUID_CHAR_NOTIFICATION_ENTRY,
-                          F91KeplerProtocol.notificationEntry(i, total, forWatch(e.app), forWatch(e.sender),
-                                                              tokens ? e.token : 0));
+                          F91KeplerProtocol.notificationEntry(i, total, forWatch(e.app()), forWatch(e.sender()),
+                                                              tokens ? e.token() : 0));
         }
     }
 
@@ -2385,26 +2241,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         alarmReadWrite = thenWrite;
         alarmReadAfterRing = afterRing;
         alarmReadGen = alarmSetGen;
+        final int round = ++alarmReadRound;
         final TransactionBuilder builder = createTransactionBuilder("read alarm slots");
-        // Transactions run one at a time: a sound read still "on the air" here was
-        // dropped without a callback (Android refused it locally). Its change waits.
         builder.run(() -> {
-            endPendingReads();
-            if (soundInFlight) {
-                endSoundRead();
-                onSoundCfgRead(null);
-            }
-            if (alarmSoundInFlight) {
-                onAlarmSoundRead(null);
-            }
-            chimeToneInFlight = false;
+            retireUnansweredReads();
+            alarmReadRoundOnAir = round;
         });
         for (int i = 0; i < F91KeplerConstants.ALARM_SLOTS_31; i++) {
             builder.write(F91KeplerConstants.UUID_CHAR_RECORD,
                           F91KeplerProtocol.record(F91KeplerConstants.REC_ALARM, i, new byte[0]));
             builder.read(F91KeplerConstants.UUID_CHAR_RECORD);
         }
-        builder.queue();
+        queueRecordRead(builder);
     }
 
     /**
@@ -2429,11 +2277,12 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
         final boolean write = alarmReadWrite;
         final boolean raced = alarmReadGen != alarmSetGen;
         alarmReadGen = -1;
+        alarmReadRoundOnAir = 0;
         // A sound switch changed during the read-back waited for the select register.
-        if (!soundWriteKeys.isEmpty() && !soundReadDue()) {
-            readSoundCfg();
-        }
         final SharedPreferences soundPrefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+        if (has32() && !soundReadDue() && !F91KeplerSoundSwitch.pendingKeys(soundPrefs).isEmpty()) {
+            readSoundCfg(false);
+        }
         if (has32() && (soundPrefs.getBoolean(F91KeplerConstants.PREF_SOUND_SNOOZE_DIRTY, false)
                 || (F91KeplerFirmware.hasToneChoice(connectedFw)
                     && soundPrefs.getBoolean(F91KeplerConstants.PREF_SOUND_ALARM_TONE_DIRTY, false)))) {
@@ -2888,6 +2737,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
     @Override
     public void onSendConfiguration(final String config) {
         super.onSendConfiguration(config);
+        final F91KeplerSoundSwitch soundSwitch = F91KeplerSoundSwitch.forKey(config);
+        if (soundSwitch != null) {
+            if (soundSwitch == F91KeplerSoundSwitch.LOST && getDevice().isInitialized()
+                    && !F91KeplerFirmware.hasLostAlert(connectedFw)) {
+                return;
+            }
+            soundSwitch.markPending(GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()), null);
+            if (getDevice().isInitialized() && has32() && alarmReadGen < 0) {
+                readSoundCfg(false);
+            }
+            return;
+        }
         if (config != null && config.startsWith("f91_voice_")) {
             VoiceLink link = voice;
             if (link != null) link.configure(config);
@@ -2959,32 +2820,6 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             case F91KeplerConstants.PREF_SLEEP_START:
             case F91KeplerConstants.PREF_SLEEP_END: {
                 transfers.queue("set sleep window", F91KeplerTransfer.SETTINGS, true, builder -> addRadioSchedule(builder));
-                break;
-            }
-            case F91KeplerConstants.PREF_SOUND_LOST:
-                if (getDevice().isInitialized() && !F91KeplerFirmware.hasLostAlert(connectedFw)) {
-                    break;                  // 3.2.1 could beep falsely after a radio-off night
-                }
-                // fall through
-            case F91KeplerConstants.PREF_SOUND_MUTE:
-            case F91KeplerConstants.PREF_SOUND_CALL:
-            case F91KeplerConstants.PREF_SOUND_TEXT:
-            case F91KeplerConstants.PREF_SOUND_LOWBATT: {
-                // connectedFw outlives a disconnect (it is cleared in initializeDevice),
-                // so a pending auto-reconnect must not count as connected.
-                if (getDevice().isInitialized() && has32()) {
-                    // Read first: silent mode may have been switched on the watch, or
-                    // quiet hours in the companion app, since this connect.
-                    soundWriteKeys.add(config);
-                    // An alarm read-back holds the select register: finishAlarmRead reads then.
-                    if (alarmReadGen < 0) {
-                        readSoundCfg();
-                    }
-                } else {
-                    // Away (or not read yet): the next 3.2 connect reads the watch, then writes this.
-                    addSoundDirty(GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()),
-                                  java.util.Collections.singletonList(config));
-                }
                 break;
             }
             case F91KeplerConstants.PREF_SOUND_SNOOZE: {
@@ -3112,21 +2947,18 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 onSetAlarms(new ArrayList<>(DBHelper.getAlarms(getDevice())));
                 break;
             case SOUNDS:
-                if (has32()) {
-                    // Every switch as the app shows it, into a fresh read of the watch's
-                    // record (read-modify-write as for a single change), and the snooze.
-                    soundWriteKeys.addAll(java.util.Arrays.asList(
-                            F91KeplerConstants.PREF_SOUND_MUTE, F91KeplerConstants.PREF_SOUND_CALL,
-                            F91KeplerConstants.PREF_SOUND_TEXT, F91KeplerConstants.PREF_SOUND_LOWBATT,
-                            F91KeplerConstants.PREF_SOUND_LOST));
-                    markSnoozeDirty();
-                    // A tone is resent only if its own change is still pending (its flag is
-                    // kept until the watch took it); forcing it here would overwrite tones
-                    // the companion app set per alarm or as a melody.
-                    if (alarmReadGen < 0) {
-                        readSoundCfg();
-                        readAlarmSounds();
-                    }
+                if (!has32()) {
+                    break;
+                }
+                if (alarmReadGen < 0) {
+                    // Reread the watch and apply only pending edits. Snooze and tone can differ per alarm.
+                    readSoundCfg(false);
+                    readAlarmSounds();
+                } else if (F91KeplerFirmware.hasToneChoice(connectedFw)
+                        && GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress())
+                                .getBoolean(F91KeplerConstants.PREF_SOUND_CHIME_TONE_DIRTY, false)) {
+                    // The chime has its own record. Queue its write behind the active alarm-slot read.
+                    writeChimeTone(false);
                 }
                 break;
             case SETTINGS:

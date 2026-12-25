@@ -342,8 +342,7 @@ public final class F91KeplerConstants {
     /** The hourly chime's tone (a toneRef, EVENT_TONE 0), firmware 3.3.0. */
     public static final String PREF_SOUND_CHIME_TONE = "f91_sound_chime_tone";
     public static final String PREF_SOUND_CHIME_TONE_DIRTY = "f91_sound_chime_tone_dirty";
-    /** The sound switches changed while the watch was away (a string set): only
-     *  these are written after the next connect read, the others take the watch's. */
+    /** Sound switches awaiting a successful write, stored per watch. */
     public static final String PREF_SOUND_DIRTY_KEYS = "f91_sound_dirty_keys";
     public static final String PREF_CATEGORY_SOUND_32 = "f91_pref_category_sound";
     public static final String PREF_QUIET_TEXT = "f91_quiet_text";
