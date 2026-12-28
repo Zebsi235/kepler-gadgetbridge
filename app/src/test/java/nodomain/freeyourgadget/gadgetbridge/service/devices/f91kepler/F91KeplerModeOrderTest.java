@@ -234,8 +234,7 @@ public class F91KeplerModeOrderTest extends TestBase {
     public void anEditOfTheOtherListIsNotSent() {
         final Link link = new Link();
         editInApp(PREF_MODES, "music");
-        openSettings();
-        prefs.edit().putString(PREF_MODES_31, DEFAULT).apply();
+        editInApp(PREF_MODES_31, "image");
         link.onSendConfiguration(PREF_MODES);
         link.finish();
         assertEquals(0, writes);

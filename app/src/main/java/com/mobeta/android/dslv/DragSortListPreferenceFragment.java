@@ -136,7 +136,7 @@ public class DragSortListPreferenceFragment extends MaterialListPreferenceDialog
 			}
 
 			String value = DragSortListPreference.join(values);
-			if (value.equals(mShownValue) && !value.equals(dslp.getValue())) {
+			if (value.equals(mShownValue) && !value.equals(dslp.getStoredValue())) {
 				// The value was updated while the dialog was open and nothing was
 				// changed here: keep the newer one.
 				return;

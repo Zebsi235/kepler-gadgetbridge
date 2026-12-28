@@ -179,6 +179,11 @@ public class DragSortListPreference extends ListPreference {
         return oBuilder.toString();
     }
 
+    /** The stored value; it may be newer than {@link #getValue()} when written from elsewhere. */
+    String getStoredValue() {
+        return getPersistedString(getValue());
+    }
+
     void persistStringValue(String value) {
         persistString(value);
     }

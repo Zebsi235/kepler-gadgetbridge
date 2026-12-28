@@ -39,13 +39,21 @@ public class DragSortListPreferenceFragmentTest extends TestBase {
     private DragSortListPreference preference;
     private DragSortListPreferenceFragment dialog;
     private List<String> events;
+    /** Written behind the preference's back; null: as the preference has it. */
+    private String stored;
 
     @Before
     @Override
     public void setUp() throws Exception {
         super.setUp();
         events = new ArrayList<>();
-        preference = new DragSortListPreference(app, null);
+        stored = null;
+        preference = new DragSortListPreference(app, null) {
+            @Override
+            String getStoredValue() {
+                return stored != null ? stored : getValue();
+            }
+        };
         preference.setEntries(new CharSequence[]{"A", "B"});
         preference.setEntryValues(new CharSequence[]{"a", "b"});
         preference.setValue("a,b");
@@ -71,6 +79,15 @@ public class DragSortListPreferenceFragmentTest extends TestBase {
         preference.setValue("b");
         dialog.onDialogClosed(true);
         assertEquals("b", preference.getValue());
+        assertEquals(0, events.size());
+    }
+
+    /** The new value is stored, but the preference has not been told yet. */
+    @Test
+    public void unchangedKeepsAValueStoredMeanwhile() {
+        open("A", "B");
+        stored = "b";
+        dialog.onDialogClosed(true);
         assertEquals(0, events.size());
     }
 
