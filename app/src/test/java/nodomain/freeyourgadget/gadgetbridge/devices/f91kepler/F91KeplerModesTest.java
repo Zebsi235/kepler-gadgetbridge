@@ -203,6 +203,80 @@ public class F91KeplerModesTest {
         assertTrue(F91KeplerModes.BASE_COUNT == 9);
     }
 
+    // --- whose order it is: the watch's until edited here ------------------------------
+
+    @Test
+    public void aSeededDefaultIsNotAnEdit() {
+        final FakePrefs p = new FakePrefs();
+        F91KeplerModes.migrate(p);
+        F91KeplerModes.migrate(p);
+        assertFalse(F91KeplerModes.isEdited(p, false));
+        assertFalse(F91KeplerModes.isEdited(p, true));
+    }
+
+    @Test
+    public void afterAnAppUpdateOnlyAListOtherThanTheDefaultIsAnEdit() {
+        final FakePrefs p = new FakePrefs();
+        p.edit().putString(F91KeplerModes.PREF_MODES, F91KeplerModes.join(F91KeplerModes.defaultOrder()))
+                .putString(F91KeplerModes.PREF_MODES_31, "").apply();     // every screen off
+        assertFalse(F91KeplerModes.isEdited(p, false));
+        assertTrue(F91KeplerModes.isEdited(p, true));
+    }
+
+    @Test
+    public void aListMadeFromTheOldDropdownsIsAnEdit() {
+        final FakePrefs p = new FakePrefs();
+        p.edit().putString(F91KeplerConstants.PREF_MODE_POS_NOTIF, "1").apply();   // its old default
+        assertTrue(F91KeplerModes.isEdited(p, false));
+        assertTrue(F91KeplerModes.isEdited(p, true));
+    }
+
+    @Test
+    public void onlyTheListOfThisFirmwareIsTakenOver() {
+        final FakePrefs p = new FakePrefs();
+        assertTrue(F91KeplerModes.adopt(p, true, b(0, 10, 2)));
+        assertEquals(l("weather", "timer"), F91KeplerModes.order(p, true));
+        assertEquals(F91KeplerModes.defaultOrder(), F91KeplerModes.order(p, false));
+        assertFalse("taken over is not edited", F91KeplerModes.isEdited(p, true));
+        assertFalse("nothing new", F91KeplerModes.adopt(p, true, b(0, 10, 2)));
+    }
+
+    @Test
+    public void screensTheListDoesNotHaveAreLeftOut() {
+        final FakePrefs p = new FakePrefs();
+        assertTrue(F91KeplerModes.adopt(p, true, b(0, 14, 13, 0xFF, 2, 2, 0)));
+        assertEquals(l("counter2", "timer"), F91KeplerModes.order(p, true));
+        assertTrue(F91KeplerModes.adopt(p, false, b(0, 10, 3)));
+        assertEquals(l("music"), F91KeplerModes.order(p, false));
+    }
+
+    @Test
+    public void aWatchWithOnlyTheClockFaceGivesAnEmptyList() {
+        final FakePrefs p = new FakePrefs();
+        assertTrue(F91KeplerModes.adopt(p, true, b(0)));
+        assertEquals(l(), F91KeplerModes.order(p, true));
+    }
+
+    @Test
+    public void anAnswerThatIsNotAnOrderChangesNothing() {
+        final FakePrefs p = new FakePrefs();
+        for (final byte[] wire : new byte[][]{null, b(), b(2, 1), b(0xFF)}) {
+            assertFalse(F91KeplerModes.adopt(p, true, wire));
+        }
+        assertEquals(F91KeplerModes.defaultOrder(), F91KeplerModes.order(p, true));
+    }
+
+    @Test
+    public void anEditStaysAnEditEvenBackAtTheDefault() {
+        final FakePrefs p = new FakePrefs();
+        F91KeplerModes.migrate(p);
+        F91KeplerModes.markEdited(p, F91KeplerModes.PREF_MODES_31);
+        assertTrue(F91KeplerModes.isEdited(p, true));
+        assertFalse("the other list is judged on its own", F91KeplerModes.isEdited(p, false));
+        assertFalse(F91KeplerModes.adopt(p, true, b(0, 2)));
+        assertEquals(F91KeplerModes.defaultOrder(), F91KeplerModes.order(p, true));
+    }
+
     // --- a minimal in-memory SharedPreferences -----------------------------------------
 
     static final class FakePrefs implements SharedPreferences {
@@ -216,7 +290,9 @@ public class F91KeplerModesTest {
         @Override public int getInt(final String k, final int d) { return d; }
         @Override public long getLong(final String k, final long d) { return d; }
         @Override public float getFloat(final String k, final float d) { return d; }
-        @Override public boolean getBoolean(final String k, final boolean d) { return d; }
+        @Override public boolean getBoolean(final String k, final boolean d) {
+            return m.containsKey(k) ? (Boolean) m.get(k) : d;
+        }
         @Override public boolean contains(final String k) { return m.containsKey(k); }
         @Override public void registerOnSharedPreferenceChangeListener(final OnSharedPreferenceChangeListener l) { }
         @Override public void unregisterOnSharedPreferenceChangeListener(final OnSharedPreferenceChangeListener l) { }
@@ -229,7 +305,7 @@ public class F91KeplerModesTest {
                 @Override public Editor putInt(final String k, final int v) { return this; }
                 @Override public Editor putLong(final String k, final long v) { return this; }
                 @Override public Editor putFloat(final String k, final float v) { return this; }
-                @Override public Editor putBoolean(final String k, final boolean v) { return this; }
+                @Override public Editor putBoolean(final String k, final boolean v) { pending.put(k, v); return this; }
                 @Override public Editor remove(final String k) { pending.put(k, null); return this; }
                 @Override public Editor clear() { m.clear(); return this; }
                 @Override public boolean commit() { apply(); return true; }

@@ -1023,6 +1023,14 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
             onDiagnosticsRead(status == BluetoothGatt.GATT_SUCCESS ? value : null);
             return super.onCharacteristicRead(gatt, characteristic, value, status);
         }
+        if (F91KeplerConstants.UUID_CHAR_MODE_ORDER.equals(characteristic.getUuid())) {
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                onModeOrderRead(value);
+            } else {
+                LOG.warn("F91 mode order read failed with status {}", status);
+            }
+            return true;
+        }
         if (F91KeplerConstants.UUID_CHAR_RECORD.equals(characteristic.getUuid()) && counterReadsLeft > 0) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 // Ours (transactions run one at a time): an alarm read waiting in the
@@ -1297,17 +1305,20 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      * without the characteristic is never written to (an ATT error in the init
      * transaction would abort it).
      *
-     * Mode order: phone-owned, and the firmware skips the SNV write when the
-     * order is unchanged, so re-sending it on every connect costs nothing.
+     * Mode order: phone-owned once edited in the app, and the firmware skips the
+     * SNV write when the order is unchanged, so re-sending it on every connect
+     * costs nothing. Until then the watch's order is read and shown instead.
      * Brightness: only if it was changed while the watch was away (dirty flag),
      * because SW3 on the watch's Flashlight screen changes it too and a blind
      * re-push would undo that.
      */
-    private void restorePhoneOwnedConfig(final String fw) {
+    void restorePhoneOwnedConfig(final String fw) {
         final SharedPreferences prefs =
                 GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+        final boolean hasModeOrder = F91KeplerFirmware.atLeast(fw, F91KeplerFirmware.MIN_MODE_ORDER_10);
+        final boolean modesEdited = modesEdited();
         transfers.queue("restore phone-owned config", F91KeplerTransfer.SETTINGS, false, builder -> {
-            if (F91KeplerFirmware.atLeast(fw, F91KeplerFirmware.MIN_MODE_ORDER_10)) {
+            if (hasModeOrder && modesEdited) {
                 addModeOrder(builder);
             }
             if (prefs.getBoolean(F91KeplerConstants.PREF_BRIGHTNESS_DIRTY, false)
@@ -1317,6 +1328,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 builder.run(() -> prefs.edit().putBoolean(F91KeplerConstants.PREF_BRIGHTNESS_DIRTY, false).apply());
             }
         });
+        if (hasModeOrder && !modesEdited) {
+            readModeOrder();
+        }
         if (fw != null && !F91KeplerFirmware.has31(fw)) {
             // The single alarm switched itself off if it rang while the phone was away
             legacyAlarmHandler.post(() -> syncLegacyAlarm(null, false));
@@ -2899,6 +2913,8 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 break;
             case F91KeplerModes.PREF_MODES:
             case F91KeplerModes.PREF_MODES_31: {
+                F91KeplerModes.markEdited(
+                        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()), config);
                 transfers.queue("set mode order", F91KeplerTransfer.SETTINGS, true, builder -> addModeOrder(builder));
                 warnIfModesDropped();
                 break;
@@ -3130,11 +3146,14 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 }
                 break;
             case SETTINGS:
+                final boolean hasModeOrder =
+                        F91KeplerFirmware.atLeast(connectedFw, F91KeplerFirmware.MIN_MODE_ORDER_10);
+                final boolean modesEdited = modesEdited();
                 transfers.queue("set settings again", F91KeplerTransfer.SETTINGS, true, builder -> {
                     addTimeMode(builder);
                     addDst(builder);
                     addRadioSchedule(builder);
-                    if (F91KeplerFirmware.atLeast(connectedFw, F91KeplerFirmware.MIN_MODE_ORDER_10)) {
+                    if (hasModeOrder && modesEdited) {
                         addModeOrder(builder);
                     }
                     // Only a brightness change that did not get through: SW3 on the
@@ -3150,6 +3169,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                         addCounterNames(builder);
                     }
                 });
+                if (hasModeOrder && !modesEdited) {
+                    readModeOrder();
+                }
                 break;
             case WEATHER:
                 sendWeather(true);
@@ -3169,15 +3191,40 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      * Write the Watch modes list for this connection's firmware to the UI
      * Config ModeOrder char (Main first, then the ticked modes in list order;
      * see {@link F91KeplerModes}). The watch validates, applies and persists
-     * it. Sent on change and re-sent on every connect (restorePhoneOwnedConfig)
-     * so a reflashed or reset watch gets its order back; the firmware ignores
-     * an unchanged order without touching flash. The 3.1 screens are sent only
+     * it. Sent on change and, once edited in the app, on every connect
+     * (restorePhoneOwnedConfig) so a reflashed or reset watch gets its order
+     * back; the firmware ignores an unchanged order without touching flash. The 3.1 screens are sent only
      * to a 3.1 watch (an older one refuses the whole order over one unknown
      * id), and never more modes than the firmware cycles.
      */
     private void addModeOrder(final TransactionBuilder builder) {
         builder.write(F91KeplerConstants.UUID_CHAR_MODE_ORDER,
                       F91KeplerModes.wireOrder(currentModes(), has31(), maxModes()));
+    }
+
+    private boolean modesEdited() {
+        return F91KeplerModes.isEdited(
+                GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()), has31());
+    }
+
+    /** In its own transaction: a refused read must not cancel a restore. The answer: {@link #onModeOrderRead}. */
+    private void readModeOrder() {
+        final TransactionBuilder builder = createTransactionBuilder("read mode order");
+        builder.read(F91KeplerConstants.UUID_CHAR_MODE_ORDER);
+        builder.queue();
+    }
+
+    /** Shows the watch's order as the app's list, unless the user edited it meanwhile. */
+    private void onModeOrderRead(final byte[] value) {
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress());
+        final boolean has31 = has31();
+        // The settings screen stores an edit on the main thread.
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (F91KeplerModes.adopt(prefs, has31, value)) {
+                LOG.info("F91 took over the watch's mode order");
+                getDevice().sendDeviceUpdateIntent(getContext());   // an open settings screen shows it
+            }
+        });
     }
 
     /** Tell the user when the cycle is over-full and some modes were left out. */

@@ -64,6 +64,8 @@ import nodomain.freeyourgadget.gadgetbridge.util.dialogs.MaterialListPreferenceD
 public class DragSortListPreferenceFragment extends MaterialListPreferenceDialogFragment implements ListPreference.TargetFragment {
 	protected DragSortListView mListView;
 	protected ArrayAdapter<CharSequence> mAdapter;
+	/** The preference's value when the dialog was filled. */
+	private String mShownValue;
 
 
 	@Override
@@ -97,6 +99,7 @@ public class DragSortListPreferenceFragment extends MaterialListPreferenceDialog
 							+ "array which are both the same length");
 		}
 
+		mShownValue = dslp.getValue();
 		CharSequence[] restoredValues = ((DragSortListPreference)getPreference()).restoreEntries();
 		int i = 0;
 		for (CharSequence value : restoredValues) {
@@ -133,6 +136,11 @@ public class DragSortListPreferenceFragment extends MaterialListPreferenceDialog
 			}
 
 			String value = DragSortListPreference.join(values);
+			if (value.equals(mShownValue) && !value.equals(dslp.getValue())) {
+				// The value was updated while the dialog was open and nothing was
+				// changed here: keep the newer one.
+				return;
+			}
 			dslp.setValueAndEvent(value);
 			dslp.persistStringValue(value);
 		}
