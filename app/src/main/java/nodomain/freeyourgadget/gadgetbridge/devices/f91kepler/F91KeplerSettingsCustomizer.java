@@ -651,9 +651,6 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
                 if (device != null && !device.isConnected()) {
                     markChangedWhileAway(GBApplication.getDeviceSpecificSharedPrefs(device.getAddress()), key);
                 }
-                if (device != null && F91KeplerModes.isList(key)) {
-                    F91KeplerModes.markEdited(GBApplication.getDeviceSpecificSharedPrefs(device.getAddress()), key);
-                }
                 return true;
             });
         }

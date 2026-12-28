@@ -65,7 +65,7 @@ public class DragSortListPreferenceFragment extends MaterialListPreferenceDialog
 	protected DragSortListView mListView;
 	protected ArrayAdapter<CharSequence> mAdapter;
 	/** The preference's value when the dialog was filled. */
-	private String mShownValue;
+	String mShownValue;
 
 
 	@Override

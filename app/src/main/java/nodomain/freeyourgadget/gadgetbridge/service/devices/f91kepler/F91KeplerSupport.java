@@ -2913,8 +2913,10 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
                 break;
             case F91KeplerModes.PREF_MODES:
             case F91KeplerModes.PREF_MODES_31: {
-                F91KeplerModes.markEdited(
-                        GBApplication.getDeviceSpecificSharedPrefs(getDevice().getAddress()), config);
+                // Not for OK without a change, nor for the list this firmware does not use.
+                if (!config.equals(F91KeplerModes.key(has31())) || !modesEdited()) {
+                    break;
+                }
                 transfers.queue("set mode order", F91KeplerTransfer.SETTINGS, true, builder -> addModeOrder(builder));
                 warnIfModesDropped();
                 break;
@@ -3193,9 +3195,9 @@ public class F91KeplerSupport extends AbstractBTLESingleDeviceSupport {
      * see {@link F91KeplerModes}). The watch validates, applies and persists
      * it. Sent on change and, once edited in the app, on every connect
      * (restorePhoneOwnedConfig) so a reflashed or reset watch gets its order
-     * back; the firmware ignores an unchanged order without touching flash. The 3.1 screens are sent only
-     * to a 3.1 watch (an older one refuses the whole order over one unknown
-     * id), and never more modes than the firmware cycles.
+     * back; the firmware ignores an unchanged order without touching flash. The
+     * 3.1 screens are sent only to a 3.1 watch (an older one refuses the whole
+     * order over one unknown id), and never more modes than the firmware cycles.
      */
     private void addModeOrder(final TransactionBuilder builder) {
         builder.write(F91KeplerConstants.UUID_CHAR_MODE_ORDER,

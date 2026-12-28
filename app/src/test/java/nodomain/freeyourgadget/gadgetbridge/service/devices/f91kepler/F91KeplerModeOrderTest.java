@@ -35,14 +35,10 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.content.SharedPreferences;
 import android.os.Looper;
 
-import androidx.preference.Preference;
-
 import com.mobeta.android.dslv.DragSortListPreference;
 
 import org.junit.Before;
 import org.junit.Test;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mockito;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.util.ArrayDeque;
@@ -60,7 +56,6 @@ import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BtLEAction;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.test.TestBase;
-import nodomain.freeyourgadget.gadgetbridge.util.Prefs;
 
 /**
  * Whose screen order survives a connect: the watch's until the list is edited in
@@ -159,17 +154,8 @@ public class F91KeplerModeOrderTest extends TestBase {
         new F91KeplerCoordinator().getSupportedDeviceSpecificSettings(device);
     }
 
-    /** What the settings screen does for a change: its listener, then the stored list. */
+    /** On the settings screen, or by an app allowed to change the settings. */
     private void editInApp(final String key, final String list) {
-        final DeviceSpecificSettingsHandler handler = mock(DeviceSpecificSettingsHandler.class);
-        when(handler.getDevice()).thenReturn(device);
-        device.setState(GBDevice.State.NOT_CONNECTED);      // else the screen asks the service for counters
-        new F91KeplerSettingsCustomizer().customizeSettings(handler, new Prefs(prefs), null);
-        final ArgumentCaptor<Preference.OnPreferenceChangeListener> listener =
-                ArgumentCaptor.forClass(Preference.OnPreferenceChangeListener.class);
-        Mockito.verify(handler).addPreferenceHandlerFor(Mockito.eq(key), listener.capture());
-        assertTrue(listener.getValue().onPreferenceChange(mock(Preference.class), list));
-        device.setState(GBDevice.State.INITIALIZED);
         prefs.edit().putString(key, list).apply();
     }
 
@@ -228,6 +214,31 @@ public class F91KeplerModeOrderTest extends TestBase {
         link.onSendConfiguration(PREF_MODES_31);
         link.finish();
         assertArrayEquals(new byte[]{0, 8}, onWatch);
+    }
+
+    /** OK in the list dialog sends the list even if nothing was changed. */
+    @Test
+    public void okWithoutAChangeIsNotAnEdit() {
+        final Link link = new Link();
+        openSettings();
+        link.onSendConfiguration(PREF_MODES_31);    // before the watch's order was read
+        link.sync();
+        link.onSendConfiguration(PREF_MODES_31);
+        link.finish();
+        assertEquals(0, writes);
+        assertInApp("timer,weather,notif");
+    }
+
+    /** The nine-mode dialog was opened before the watch reported 3.1. */
+    @Test
+    public void anEditOfTheOtherListIsNotSent() {
+        final Link link = new Link();
+        editInApp(PREF_MODES, "music");
+        openSettings();
+        prefs.edit().putString(PREF_MODES_31, DEFAULT).apply();
+        link.onSendConfiguration(PREF_MODES);
+        link.finish();
+        assertEquals(0, writes);
     }
 
     @Test

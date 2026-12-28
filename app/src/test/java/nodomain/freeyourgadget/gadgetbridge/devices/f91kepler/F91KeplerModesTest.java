@@ -223,12 +223,18 @@ public class F91KeplerModesTest {
         assertTrue(F91KeplerModes.isEdited(p, true));
     }
 
+    /** The old dropdowns stored their defaults as soon as the settings were opened. */
     @Test
-    public void aListMadeFromTheOldDropdownsIsAnEdit() {
+    public void aListFromTheOldDropdownsIsAnEditOnlyIfTheyWereChanged() {
         final FakePrefs p = new FakePrefs();
         p.edit().putString(F91KeplerConstants.PREF_MODE_POS_NOTIF, "1").apply();   // its old default
-        assertTrue(F91KeplerModes.isEdited(p, false));
-        assertTrue(F91KeplerModes.isEdited(p, true));
+        assertFalse(F91KeplerModes.isEdited(p, false));
+        assertFalse(F91KeplerModes.isEdited(p, true));
+
+        final FakePrefs changed = new FakePrefs();
+        changed.edit().putString(F91KeplerConstants.PREF_MODE_POS_NOTIF, "0").apply();
+        assertTrue(F91KeplerModes.isEdited(changed, false));
+        assertTrue(F91KeplerModes.isEdited(changed, true));
     }
 
     @Test
@@ -257,24 +263,34 @@ public class F91KeplerModesTest {
         assertEquals(l(), F91KeplerModes.order(p, true));
     }
 
+    /** The watch accepts and reports an order without Main. */
+    @Test
+    public void anOrderWithoutTheClockFaceIsTakenOver() {
+        final FakePrefs p = new FakePrefs();
+        assertTrue(F91KeplerModes.adopt(p, true, b(2, 1)));
+        assertEquals(l("timer", "notif"), F91KeplerModes.order(p, true));
+    }
+
     @Test
     public void anAnswerThatIsNotAnOrderChangesNothing() {
         final FakePrefs p = new FakePrefs();
-        for (final byte[] wire : new byte[][]{null, b(), b(2, 1), b(0xFF)}) {
+        for (final byte[] wire : new byte[][]{null, b(), b(0xFF)}) {
             assertFalse(F91KeplerModes.adopt(p, true, wire));
         }
         assertEquals(F91KeplerModes.defaultOrder(), F91KeplerModes.order(p, true));
     }
 
     @Test
-    public void anEditStaysAnEditEvenBackAtTheDefault() {
+    public void onceEditedItStaysEdited() {
         final FakePrefs p = new FakePrefs();
-        F91KeplerModes.migrate(p);
-        F91KeplerModes.markEdited(p, F91KeplerModes.PREF_MODES_31);
+        assertTrue(F91KeplerModes.adopt(p, true, b(0, 2)));
+        p.edit().putString(F91KeplerModes.PREF_MODES_31, "music").apply();
         assertTrue(F91KeplerModes.isEdited(p, true));
         assertFalse("the other list is judged on its own", F91KeplerModes.isEdited(p, false));
-        assertFalse(F91KeplerModes.adopt(p, true, b(0, 2)));
-        assertEquals(F91KeplerModes.defaultOrder(), F91KeplerModes.order(p, true));
+        p.edit().putString(F91KeplerModes.PREF_MODES_31, "timer").apply();   // as taken over
+        assertTrue(F91KeplerModes.isEdited(p, true));
+        assertFalse(F91KeplerModes.adopt(p, true, b(0, 3)));
+        assertEquals(l("timer"), F91KeplerModes.order(p, true));
     }
 
     // --- a minimal in-memory SharedPreferences -----------------------------------------
