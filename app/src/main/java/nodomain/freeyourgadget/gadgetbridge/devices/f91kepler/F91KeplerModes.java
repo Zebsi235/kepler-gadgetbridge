@@ -49,8 +49,9 @@ import java.util.Set;
  * watch's order is taken over ({@link #adopt}) and never written; from the first
  * edit on, the app's list is written on every connect. A stored list is an edit
  * when it differs from the last one the app stored by itself: the default, or
- * the order last taken over. That covers every way a list can be changed, also
- * while the watch is away.
+ * the order last taken over. That also covers a change by another app. One made
+ * on the settings screen is recorded at once ({@link #onListChanged}), so it
+ * counts even if it is undone before the next connect.
  *
  * <p>Pure apart from SharedPreferences, so it is unit-tested on the JVM.
  */
@@ -231,6 +232,14 @@ public final class F91KeplerModes {
         }
         prefs.edit().putBoolean(key + EDITED_SUFFIX, true).apply();
         return true;
+    }
+
+    /** The settings screen is about to store {@code list}, which may be what is there already. */
+    public static synchronized void onListChanged(final SharedPreferences prefs, final String key,
+                                                  final String list) {
+        if (!parse(list).equals(parse(prefs.getString(key, "")))) {
+            prefs.edit().putBoolean(key + EDITED_SUFFIX, true).apply();
+        }
     }
 
     /**

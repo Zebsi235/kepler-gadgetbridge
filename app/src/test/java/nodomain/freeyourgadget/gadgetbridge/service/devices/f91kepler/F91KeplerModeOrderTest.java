@@ -20,9 +20,11 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
 import static nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerConstants.UUID_CHAR_MODE_ORDER;
@@ -35,10 +37,13 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.content.SharedPreferences;
 import android.os.Looper;
 
+import androidx.preference.Preference;
+
 import com.mobeta.android.dslv.DragSortListPreference;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.util.ArrayDeque;
@@ -56,6 +61,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BtLEAction;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.test.TestBase;
+import nodomain.freeyourgadget.gadgetbridge.util.Prefs;
 
 /**
  * Whose screen order survives a connect: the watch's until the list is edited in
@@ -159,6 +165,21 @@ public class F91KeplerModeOrderTest extends TestBase {
         prefs.edit().putString(key, list).apply();
     }
 
+    /** What the settings screen does on OK while the watch is away: its listener, then the stored list. */
+    private void okOnScreen(final String list) {
+        device.setState(GBDevice.State.NOT_CONNECTED);
+        final DeviceSpecificSettingsHandler handler = mock(DeviceSpecificSettingsHandler.class);
+        when(handler.getDevice()).thenReturn(device);
+        new F91KeplerSettingsCustomizer().customizeSettings(handler, new Prefs(prefs), null);
+        final ArgumentCaptor<Preference.OnPreferenceChangeListener> listener =
+                ArgumentCaptor.forClass(Preference.OnPreferenceChangeListener.class);
+        verify(handler).addPreferenceHandlerFor(eq(PREF_MODES_31), listener.capture());
+        assertTrue(listener.getValue().onPreferenceChange(mock(Preference.class),
+                DragSortListPreference.decodeValue(list)));
+        editInApp(PREF_MODES_31, list);
+        device.setState(GBDevice.State.INITIALIZED);
+    }
+
     private void assertInApp(final String list) {
         assertEquals(list, prefs.getString(PREF_MODES_31, null));
     }
@@ -238,6 +259,26 @@ public class F91KeplerModeOrderTest extends TestBase {
         link.onSendConfiguration(PREF_MODES);
         link.finish();
         assertEquals(0, writes);
+    }
+
+    @Test
+    public void anEditUndoneWhileAwayIsStillAnEdit() {
+        connect();
+        okOnScreen("music");
+        okOnScreen("timer,weather,notif");          // as taken over
+        onWatch = DEFAULT_WIRE.clone();             // reset
+        connect();
+        assertArrayEquals(FROM_OTHER_PHONE, onWatch);
+    }
+
+    @Test
+    public void okWithoutAChangeWhileAwayIsNotAnEdit() {
+        connect();
+        okOnScreen("timer,weather,notif");
+        onWatch = new byte[]{0, 3};
+        connect();
+        assertEquals(0, writes);
+        assertInApp("music");
     }
 
     @Test
