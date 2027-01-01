@@ -174,6 +174,7 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         // firmware version was read on connect (GBDeviceEventVersionInfo).
         applyFirmwareVisibility(handler);
         showSoundSwitches(handler);
+        showModes(handler);
         showLive(handler, null);
         enableControls(handler);
         showCounterValues(handler);
@@ -563,6 +564,22 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         }
     }
 
+    /** The Watch modes lists as stored: the watch's order may have been taken over since the screen opened. */
+    private static void showModes(final DeviceSpecificSettingsHandler handler) {
+        final GBDevice device = handler.getDevice();
+        if (device == null) {
+            return;
+        }
+        final SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(device.getAddress());
+        for (final String key : new String[]{F91KeplerModes.PREF_MODES, F91KeplerModes.PREF_MODES_31}) {
+            final Preference pref = handler.findPreference(key);
+            final String stored = prefs.getString(key, null);
+            if (pref instanceof ListPreference && stored != null) {
+                ((ListPreference) pref).setValue(stored);
+            }
+        }
+    }
+
     /** Show each gated setting iff the watch's firmware has it (see {@link #GATES}). */
     private static void applyFirmwareVisibility(final DeviceSpecificSettingsHandler handler) {
         final GBDevice device = handler.getDevice();
@@ -633,6 +650,10 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
                 final GBDevice device = handler.getDevice();
                 if (device != null && !device.isConnected()) {
                     markChangedWhileAway(GBApplication.getDeviceSpecificSharedPrefs(device.getAddress()), key);
+                }
+                if (device != null && (F91KeplerModes.PREF_MODES.equals(key) || F91KeplerModes.PREF_MODES_31.equals(key))) {
+                    F91KeplerModes.onListChanged(GBApplication.getDeviceSpecificSharedPrefs(device.getAddress()),
+                            key, String.join(",", (CharSequence[]) newValue));
                 }
                 return true;
             });

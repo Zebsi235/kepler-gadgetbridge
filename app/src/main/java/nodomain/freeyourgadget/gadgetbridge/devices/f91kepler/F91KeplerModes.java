@@ -45,6 +45,14 @@ import java.util.Set;
  * separated, in cycle order. The clock face is not in the list; it is always
  * first on the watch.
  *
+ * <p>The watch keeps its own order. Until the wearer edits a list here, the
+ * watch's order is taken over ({@link #adopt}) and never written; from the first
+ * edit on, the app's list is written on every connect. A stored list is an edit
+ * when it differs from the last one the app stored by itself: the default, or
+ * the order last taken over. That also covers a change by another app. One made
+ * on the settings screen is recorded at once ({@link #onListChanged}), so it
+ * counts even if it is undone before the next connect.
+ *
  * <p>Pure apart from SharedPreferences, so it is unit-tested on the JVM.
  */
 public final class F91KeplerModes {
@@ -55,6 +63,11 @@ public final class F91KeplerModes {
     public static final String PREF_MODES = "f91_modes";
     /** Ordered list of all thirteen modes (fw 3.1+). */
     public static final String PREF_MODES_31 = "f91_modes_31";
+
+    /** Appended to a list's key: the order last taken over from the watch (absent: none yet). */
+    private static final String FROM_WATCH_SUFFIX = "_from_watch";
+    /** Appended to a list's key: it was found edited once, and stays so. */
+    private static final String EDITED_SUFFIX = "_edited";
 
     /** Values, in canonical (screen id) order; index + 1 = the firmware's id. */
     public static final String[] VALUES = {
@@ -175,7 +188,7 @@ public final class F91KeplerModes {
      * otherwise starts from the 3.0 list, so an upgraded watch keeps its cycle.
      * Never overwrites a list that exists. Idempotent.
      */
-    public static void migrate(final SharedPreferences prefs) {
+    public static synchronized void migrate(final SharedPreferences prefs) {
         final SharedPreferences.Editor e = prefs.edit();
         boolean changed = false;
         final boolean legacy = anyLegacy(prefs);
@@ -201,9 +214,70 @@ public final class F91KeplerModes {
         }
     }
 
+    /** The key of the list that applies to this firmware. */
+    public static String key(final boolean has31) {
+        return has31 ? PREF_MODES_31 : PREF_MODES;
+    }
+
+    /** Whether the list for this firmware is the wearer's own, so the watch gets it. */
+    public static synchronized boolean isEdited(final SharedPreferences prefs, final boolean has31) {
+        migrate(prefs);
+        final String key = key(has31);
+        if (prefs.getBoolean(key + EDITED_SUFFIX, false)) {
+            return true;
+        }
+        final String own = prefs.getString(key + FROM_WATCH_SUFFIX, join(defaultOrder()));
+        if (parse(prefs.getString(key, "")).equals(parse(own))) {
+            return false;
+        }
+        prefs.edit().putBoolean(key + EDITED_SUFFIX, true).apply();
+        return true;
+    }
+
+    /** The settings screen is about to store {@code list}, which may be what is there already. */
+    public static synchronized void onListChanged(final SharedPreferences prefs, final String key,
+                                                  final String list) {
+        if (!parse(list).equals(parse(prefs.getString(key, "")))) {
+            prefs.edit().putBoolean(key + EDITED_SUFFIX, true).apply();
+        }
+    }
+
+    /**
+     * Take over the order read from the watch, unless the wearer edited the list.
+     * Screens this list does not have are left out. The watch also accepts an order
+     * without Main and shows Main first anyway. Call on the main thread, where the
+     * settings screen stores an edit: the two must not interleave.
+     *
+     * @return whether the stored list changed
+     */
+    public static synchronized boolean adopt(final SharedPreferences prefs, final boolean has31,
+                                             @Nullable final byte[] wire) {
+        if (wire == null || isEdited(prefs, has31)) {
+            return false;
+        }
+        final int known = has31 ? VALUES.length : BASE_COUNT;
+        final Set<String> order = new LinkedHashSet<>();
+        boolean main = false;
+        for (final byte id : wire) {
+            if (id == F91KeplerConstants.MODE_MAIN) {
+                main = true;
+            } else if (id >= 1 && id <= known) {
+                order.add(VALUES[id - 1]);
+            }
+        }
+        if (!main && order.isEmpty()) {
+            return false;           // not an order
+        }
+        final String key = key(has31);
+        final String list = join(new ArrayList<>(order));
+        final boolean changed = !list.equals(prefs.getString(key, null));
+        prefs.edit().putString(key, list).putString(key + FROM_WATCH_SUFFIX, list).apply();
+        return changed;
+    }
+
     /** The list that applies to this firmware. */
     public static List<String> order(final SharedPreferences prefs, final boolean has31) {
-        final String key = has31 ? PREF_MODES_31 : PREF_MODES;
+        final String key = key(has31);
         if (!prefs.contains(key)) {
             return has31 ? parse(prefs.getString(PREF_MODES, join(defaultOrder()))) : defaultOrder();
         }
