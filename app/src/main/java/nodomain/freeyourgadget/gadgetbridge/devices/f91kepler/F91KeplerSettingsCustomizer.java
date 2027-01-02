@@ -168,6 +168,18 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
                 : R.string.f91_pref_summary_hourly_chime;
     }
 
+    /**
+     * The Watch modes summary. From 3.3.7 a new phone pairs only after a press on
+     * the watch's Bluetooth screen, so it also says to keep that screen. The
+     * pre-3.1 list never needs this.
+     */
+    static String modesSummary(final Context context, @Nullable final String firmware) {
+        final String summary = context.getString(R.string.f91_pref_summary_modes_31);
+        return F91KeplerFirmware.hasPairingPress(firmware)
+                ? summary + "\n" + context.getString(R.string.f91_pref_summary_modes_keep_bluetooth)
+                : summary;
+    }
+
     @Override
     public void onDeviceChanged(final DeviceSpecificSettingsHandler handler) {
         // Fired on every GBDevice update, including the one right after the
@@ -608,6 +620,10 @@ public class F91KeplerSettingsCustomizer implements DeviceSpecificSettingsCustom
         final Preference chime = handler.findPreference(F91KeplerConstants.PREF_HOURLY_CHIME);
         if (chime != null) {
             chime.setSummary(hourlyChimeSummary(fw));
+        }
+        final Preference modes = handler.findPreference(F91KeplerModes.PREF_MODES_31);
+        if (modes != null) {
+            modes.setSummary(modesSummary(modes.getContext(), fw));
         }
     }
 
