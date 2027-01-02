@@ -447,6 +447,8 @@ public final class F91KeplerConstants {
     public static final String PREF_LEGACY_ARMED_AT = "f91_legacy_armed_at";
     public static final String PREF_LEGACY_ONCE_POS = "f91_legacy_once_pos";
     public static final String PREF_LEGACY_ONCE_HM = "f91_legacy_once_hm";
+    /** Firmware 3.1: + slot, the alarm the watch last accepted there (F91KeplerAlarmsOnWatch). */
+    public static final String PREF_ALARM_ON_WATCH_PREFIX = "f91_alarm_on_watch_";
     public static final String PREF_NOTIFICATION_POPUP = "f91_notification_popup";
     /**
      * Phone-only: reconnect the watch when the phone's Bluetooth comes back on,

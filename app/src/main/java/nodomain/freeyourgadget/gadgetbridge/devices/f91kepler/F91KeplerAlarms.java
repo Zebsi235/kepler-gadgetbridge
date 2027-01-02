@@ -16,7 +16,12 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.devices.f91kepler;
 
+import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.entities.Alarm;
+import nodomain.freeyourgadget.gadgetbridge.entities.AlarmDao;
+import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession;
+import nodomain.freeyourgadget.gadgetbridge.entities.Device;
+import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
 
 /**
  * Default alarms for the Kepler watch. The stock default is the same for every
@@ -60,5 +65,29 @@ public final class F91KeplerAlarms {
         final int[] d = defaultSlot(position);
         return new Alarm(deviceId, userId, position, false, false, null, false, d[2], d[0], d[1],
                 false, null, null, 0, true);
+    }
+
+    /**
+     * Called before an alarm of any device is stored. A changed Kepler alarm is
+     * no longer what the watch last accepted, even if it is changed back before
+     * the next connect, so that record is forgotten.
+     */
+    public static void onStore(final DaoSession session, final Alarm alarm) {
+        final Device device = session.getDeviceDao().load(alarm.getDeviceId());
+        if (device == null || !DeviceType.F91_KEPLER.name().equals(device.getTypeName())) {
+            return;
+        }
+        final Alarm before = session.getAlarmDao().queryBuilder().where(
+                AlarmDao.Properties.DeviceId.eq(alarm.getDeviceId()),
+                AlarmDao.Properties.UserId.eq(alarm.getUserId()),
+                AlarmDao.Properties.Position.eq(alarm.getPosition())).unique();
+        if (before != null && before.getEnabled() == alarm.getEnabled()
+                && before.getUnused() == alarm.getUnused()
+                && before.getHour() == alarm.getHour() && before.getMinute() == alarm.getMinute()
+                && before.getRepetition() == alarm.getRepetition()) {
+            return;
+        }
+        GBApplication.getDeviceSpecificSharedPrefs(device.getIdentifier()).edit()
+                .remove(F91KeplerConstants.PREF_ALARM_ON_WATCH_PREFIX + alarm.getPosition()).apply();
     }
 }

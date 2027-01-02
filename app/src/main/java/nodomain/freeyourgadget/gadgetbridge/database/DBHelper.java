@@ -42,6 +42,7 @@ import de.greenrobot.dao.query.WhereCondition;
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.f91kepler.F91KeplerAlarms;
 import nodomain.freeyourgadget.gadgetbridge.entities.ActivityDescription;
 import nodomain.freeyourgadget.gadgetbridge.entities.ActivityDescriptionDao;
 import nodomain.freeyourgadget.gadgetbridge.entities.Alarm;
@@ -677,6 +678,7 @@ public class DBHelper {
     public static void store(Alarm alarm) {
         try (DBHandler db = GBApplication.acquireDB()) {
             DaoSession daoSession = db.getDaoSession();
+            F91KeplerAlarms.onStore(daoSession, alarm);
             daoSession.insertOrReplace(alarm);
         } catch (Exception e) {
              LOG.error("Error acquiring database", e);
