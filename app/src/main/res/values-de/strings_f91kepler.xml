@@ -22,6 +22,7 @@
     <string name="f91_pref_header_modes">Uhrmodi</string>
     <string name="f91_pref_summary_modes">Wähle die gewünschten Modi und ziehe sie in die Reihenfolge, in der die obere linke Taste sie durchschaltet. Das Zifferblatt steht immer an erster Stelle.</string>
     <string name="f91_pref_summary_modes_31">Wähle die gewünschten Modi und ziehe sie in die Reihenfolge, in der die obere linke Taste sie durchschaltet. Das Zifferblatt steht immer an erster Stelle. Ein Zähler erscheint, sobald er einen Namen hat.</string>
+    <string name="f91_pref_summary_modes_keep_bluetooth">Behalte die Bluetooth-Ansicht: Du brauchst sie, um ein neues Telefon zu koppeln.</string>
     <string name="f91_pref_title_modes">Uhrmodi</string>
     <string name="f91_pref_title_mode_notif">Benachrichtigungen</string>
     <string name="f91_pref_title_mode_timer">Timer</string>
